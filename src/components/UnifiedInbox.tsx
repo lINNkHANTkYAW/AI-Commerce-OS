@@ -54,8 +54,24 @@ export const UnifiedInbox: React.FC<UnifiedInboxProps> = ({ onNavigateTab }) => 
         body: JSON.stringify({
           messages: [...conversationMessages, { sender: 'customer', text: userText }],
           customerId: customer?.id,
+          customerName: customer?.name,
+          customerPhone: customer?.phone,
           conversationId: selectedConv.id,
           channel: selectedConv.channel,
+          orgId: state.currentOrg?.id,
+          orgName: state.currentOrg?.name,
+          brandVoice: state.currentOrg?.toneOfVoice,
+          products: state.products.map((p) => ({
+            id: p.id,
+            name: p.name,
+            category: p.category,
+            priceMMK: p.priceMMK,
+            stockQuantity: p.stockQuantity,
+            sku: p.sku,
+            description: p.description,
+          })),
+          customers: state.customers,
+          knowledgeDocs: state.knowledgeDocs,
         }),
       });
 
@@ -68,7 +84,7 @@ export const UnifiedInbox: React.FC<UnifiedInboxProps> = ({ onNavigateTab }) => 
     } catch (e) {
       console.error('Error calling AI Agent:', e);
       // Fallback response in demo mode
-      sendMessage(selectedConv.id, 'ai', 'Thank you! I have checked our catalogue and stock for you.', 'AI Sales Agent');
+      sendMessage(selectedConv.id, 'ai', `Thank you for contacting ${state.currentOrg?.name || 'us'}! How can I assist you with our catalog today?`, 'AI Sales Agent');
     } finally {
       setIsAiProcessing(false);
     }
@@ -253,7 +269,7 @@ export const UnifiedInbox: React.FC<UnifiedInboxProps> = ({ onNavigateTab }) => 
               <Phone className="w-3.5 h-3.5 text-slate-500" /> {customer?.phone}
             </div>
             <div className="flex items-center gap-1.5">
-              <Tag className="w-3.5 h-3.5 text-slate-500" /> Source: Back-to-School Campaign
+              <Tag className="w-3.5 h-3.5 text-slate-500" /> Source: Inbound Social Campaign
             </div>
           </div>
         </div>

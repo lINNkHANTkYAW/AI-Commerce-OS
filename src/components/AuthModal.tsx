@@ -225,7 +225,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
               <ShieldCheck className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="font-bold text-sm text-[#222222]">Sale Brain Account & Store Access</h3>
+              <h3 className="font-bold text-sm text-[#222222]">AI Commerce OS Account & Store Access</h3>
               <p className="text-[10px] text-[#A98C63] font-semibold">
                 {currentUser ? `Signed in as ${currentUser.email}` : 'Sign in or create a business store'}
               </p>

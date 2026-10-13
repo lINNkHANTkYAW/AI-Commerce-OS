@@ -358,8 +358,8 @@ export const INITIAL_CAMPAIGNS: Campaign[] = [
     offerDetails: 'Buy Student Laptop Pro and get a Wireless Ergonomic Mouse & Waterproof Backpack at 50% off + Free Express Yangon Delivery.',
     channels: ['facebook', 'instagram', 'telegram'],
     content: {
-      facebookCopy: 'ðŸŽðŸ’💻 BACK-TO-SCHOOL SPECIAL FOR UNIVERSITY STUDENTS! ðŸŽðŸ’💻\n\nGear up for your new semester with NovaTech Myanmar! Get our top-rated Student Laptop Pro (16GB RAM + 512GB SSD) bundled with a Wireless Mouse & Waterproof Backpack.\n\nâœ… Fast Delivery across Myanmar\nâœ… KPay / WavePay accepted\nâœ… Warranty included\n\nðŸ4 Message us now to reserve your student bundle!',
-      instagramCaption: 'Elevate your campus workflow with Student Laptop Pro! âœï¿ï¿ðŸ4💻 Smooth design software performance, 10-hour battery life, and sleek portability. Tap link in bio or DM us to order!',
+      facebookCopy: '🎉💻 BACK-TO-SCHOOL SPECIAL FOR UNIVERSITY STUDENTS! 🎉💻\n\nGear up for your new semester with NovaTech Myanmar! Get our top-rated Student Laptop Pro (16GB RAM + 512GB SSD) bundled with a Wireless Mouse & Waterproof Backpack.\n\n✅ Fast Delivery across Myanmar\n✅ KPay / WavePay accepted\n✅ Warranty included\n\n⚡ Message us now to reserve your student bundle!',
+      instagramCaption: 'Elevate your campus workflow with Student Laptop Pro! ✨💻 Smooth design software performance, 10-hour battery life, and sleek portability. Tap link in bio or DM us to order!',
       videoScript: '[Hook 0-3s]: "Struggling with slow laptop during university group projects?"\n[Body 3-15s]: Show sleek Laptop Pro opening Photoshop and coding IDE effortlessly.\n[Offer 15-25s]: "Get NovaTech Back-to-School student bundle with Mouse + Backpack included!"\n[CTA 25-30s]: "DM us on Telegram or Messenger today!"',
       emailCopy: 'Subject: Exclusive Student Laptop Offer for Your Semester\n\nDear Student,\n\nMake this semester your best one yet with NovaTech Laptop Bundles...',
       smsCopy: 'NovaTech Back-to-School Promo: Student Laptop Pro + Free Backpack & Mouse! Order today via KPay: 09798123456.',
@@ -394,7 +394,7 @@ export const INITIAL_SCHEDULED_POSTS: ScheduledPost[] = [
     organizationId: DEMO_ORGANIZATION.id,
     campaignId: 'camp_bts_2026',
     channel: 'facebook',
-    content: 'ðŸŽðŸ’💻 BACK-TO-SCHOOL SPECIAL FOR UNIVERSITY STUDENTS!\n\nGet Student Laptop Pro + Free Accessories bundle. Message us today!',
+    content: '🎉💻 BACK-TO-SCHOOL SPECIAL FOR UNIVERSITY STUDENTS!\n\nGet Student Laptop Pro + Free Accessories bundle. Message us today!',
     imageUrl: 'https://images.unsplash.com/photo-1522202176988-66273c2fd55f?w=600&auto=format&fit=crop&q=80',
     scheduledAt: new Date(Date.now() + 6 * 3600 * 1000).toISOString(),
     status: 'scheduled',
@@ -404,7 +404,7 @@ export const INITIAL_SCHEDULED_POSTS: ScheduledPost[] = [
     organizationId: DEMO_ORGANIZATION.id,
     campaignId: 'camp_bts_2026',
     channel: 'telegram',
-    content: 'ðŸ“¢ NovaTech Announcement: Back to School Deals live on Telegram! Student Laptop Pro available for MMK 1,450,000.',
+    content: '📢 NovaTech Announcement: Back to School Deals live on Telegram! Student Laptop Pro available for MMK 1,450,000.',
     scheduledAt: new Date(Date.now() + 12 * 3600 * 1000).toISOString(),
     status: 'scheduled',
   },
@@ -523,3 +523,106 @@ export const INITIAL_AUDIT_LOGS: AuditLog[] = [
     timestamp: new Date(Date.now() - 8 * 60 * 1000).toISOString(),
   },
 ];
+
+// ====================================================================
+// MULTI-TENANT TEST STORES (Shop A & Shop B for strict isolation verification)
+// ====================================================================
+
+export const SHOP_A_ORGANIZATION: Organization = {
+  id: 'b0000000-0000-0000-0000-000000000002',
+  name: 'Shop A (Yangon Silk & Fashion)',
+  industry: 'Apparel & Fashion',
+  country: 'Myanmar',
+  currency: 'MMK',
+  timeZone: 'Asia/Yangon',
+  description: 'Handcrafted Myanmar silk scarves, traditional longyis, and modern everyday textiles.',
+  toneOfVoice: 'Elegant, welcoming, and culturally respectful.',
+  createdAt: new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString(),
+};
+
+export const SHOP_A_PRODUCTS: Product[] = [
+  {
+    id: 'prod_shop_a_01',
+    organizationId: SHOP_A_ORGANIZATION.id,
+    sku: 'SHA-SILK-001',
+    name: 'Artisan Inle Lotus Silk Scarf',
+    category: 'Silk & Scarves',
+    description: '100% natural Inle lotus root and silk blend, hand-woven by local artisans.',
+    priceMMK: 120000,
+    priceUSD: 60,
+    stockQuantity: 15,
+    lowStockThreshold: 3,
+    reservedQuantity: 0,
+    imageUrl: 'https://images.unsplash.com/photo-1601924994987-69e26d50dc26?w=500&auto=format&fit=crop&q=80',
+    tags: ['silk', 'scarf', 'handcrafted', 'premium'],
+    isActive: true,
+    createdAt: new Date().toISOString(),
+  },
+  {
+    id: 'prod_shop_a_02',
+    organizationId: SHOP_A_ORGANIZATION.id,
+    sku: 'SHA-FASH-002',
+    name: 'Modern Linen Everyday Kurta',
+    category: 'Clothing',
+    description: 'Breathable organic linen top tailored for warm Southeast Asian climates.',
+    priceMMK: 45000,
+    priceUSD: 22,
+    stockQuantity: 30,
+    lowStockThreshold: 5,
+    reservedQuantity: 0,
+    imageUrl: 'https://images.unsplash.com/photo-1598033129183-c4f50c736f10?w=500&auto=format&fit=crop&q=80',
+    tags: ['linen', 'clothing', 'casual', 'everyday'],
+    isActive: true,
+    createdAt: new Date().toISOString(),
+  },
+];
+
+export const SHOP_B_ORGANIZATION: Organization = {
+  id: 'c0000000-0000-0000-0000-000000000003',
+  name: 'Shop B (Mandalay Smart Gadgets)',
+  industry: 'Smart Gadgets & Audio',
+  country: 'Myanmar',
+  currency: 'MMK',
+  timeZone: 'Asia/Yangon',
+  description: 'High-fidelity audio, wireless noise-cancelling headphones, and lifestyle smart gadgets.',
+  toneOfVoice: 'Energetic, audiophile-focused, and modern.',
+  createdAt: new Date(Date.now() - 20 * 24 * 3600 * 1000).toISOString(),
+};
+
+export const SHOP_B_PRODUCTS: Product[] = [
+  {
+    id: 'prod_shop_b_01',
+    organizationId: SHOP_B_ORGANIZATION.id,
+    sku: 'SHB-AUDIO-001',
+    name: 'Spatial ANC Wireless Headphones',
+    category: 'Audio',
+    description: 'Active Noise Cancelling, 40-hour battery, Hi-Res LDAC audio certification.',
+    priceMMK: 195000,
+    priceUSD: 98,
+    stockQuantity: 22,
+    lowStockThreshold: 4,
+    reservedQuantity: 1,
+    imageUrl: 'https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=500&auto=format&fit=crop&q=80',
+    tags: ['audio', 'anc', 'wireless', 'headphones'],
+    isActive: true,
+    createdAt: new Date().toISOString(),
+  },
+  {
+    id: 'prod_shop_b_02',
+    organizationId: SHOP_B_ORGANIZATION.id,
+    sku: 'SHB-SMART-002',
+    name: 'Fitness Smartwatch Pro (Heart Rate & GPS)',
+    category: 'Wearables',
+    description: 'AMOLED display, 5ATM water resistant, SpO2 & continuous heart-rate tracking.',
+    priceMMK: 110000,
+    priceUSD: 55,
+    stockQuantity: 14,
+    lowStockThreshold: 3,
+    reservedQuantity: 0,
+    imageUrl: 'https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=500&auto=format&fit=crop&q=80',
+    tags: ['smartwatch', 'fitness', 'wearable', 'gps'],
+    isActive: true,
+    createdAt: new Date().toISOString(),
+  },
+];
+

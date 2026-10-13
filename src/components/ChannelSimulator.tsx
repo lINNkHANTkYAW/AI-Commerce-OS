@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Bot, Send, Sparkles, MessageSquare, Phone, RefreshCw, CheckCircle2, User, Globe } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { Bot, Send, Sparkles, MessageSquare, Phone, RefreshCw, CheckCircle2, User, Globe, ShoppingCart, Wrench, ShieldCheck } from 'lucide-react';
 import { useAppStore } from '../services/store';
 import { runAIAgentPipeline } from '../services/aiTools';
 
@@ -8,13 +8,20 @@ export const ChannelSimulator: React.FC = () => {
   const [activeChannel, setActiveChannel] = useState<'telegram' | 'facebook' | 'web'>('telegram');
   const [customerName, setCustomerName] = useState('Kyaw Kyaw');
   const [customerPhone, setCustomerPhone] = useState('09791234567');
-  const [messageInput, setMessageInput] = useState('Hi, I want to order ASUS ROG Strix laptop. Is it available in stock?');
+  
+  // Pick first product from real catalog if available
+  const sampleProduct = state.products[0];
+  const initialPrompt = sampleProduct 
+    ? `Hi, do you have ${sampleProduct.name} in stock? What is the price in MMK?`
+    : 'Hi, what products do you currently have in stock?';
+
+  const [messageInput, setMessageInput] = useState(initialPrompt);
   const [isProcessing, setIsProcessing] = useState(false);
-  const [logs, setLogs] = useState<{ time: string; channel: string; text: string; role: 'user' | 'agent' | 'system' }[]>([
+  const [logs, setLogs] = useState<{ time: string; channel: string; text: string; role: 'user' | 'agent' | 'system' | 'tool'; toolName?: string; toolArgs?: any }[]>([
     {
       time: new Date().toLocaleTimeString(),
-      channel: 'telegram',
-      text: 'Channel Simulator Initialized. Select channel and send test customer message.',
+      channel: 'system',
+      text: `Channel Simulator connected to store "${state.currentOrg?.name || 'My Store'}". Catalog contains ${state.products.length} products.`,
       role: 'system',
     },
   ]);
@@ -38,12 +45,12 @@ export const ChannelSimulator: React.FC = () => {
 
     // Find or create conversation in store
     let conv = state.conversations.find((c: any) => c.customerPhone === customerPhone || c.customerName === customerName);
-    const convId = conv ? conv.id : state.conversations[0]?.id || 'conv_sim_1';
+    const convId = conv ? conv.id : state.conversations[0]?.id || `conv_${Date.now()}`;
 
     // Add customer message to store
     sendMessage(convId, 'customer', userText, customerName);
 
-    // Run AI Agent Tool Calling Pipeline
+    // Run AI Agent Tool Calling Pipeline with real store products & context
     const currentConv = state.conversations.find((c: any) => c.id === convId) || {
       id: convId,
       customerName,
@@ -57,11 +64,30 @@ export const ChannelSimulator: React.FC = () => {
     const aiResult = await runAIAgentPipeline(
       currentConv as any,
       state.products,
-      state.currentOrg
+      state.currentOrg,
+      state.customers,
+      state.knowledgeDocs
     );
 
+    // If tools were executed, log them to feed
+    if (aiResult.executedTools && aiResult.executedTools.length > 0) {
+      for (const executed of aiResult.executedTools) {
+        setLogs((prev) => [
+          ...prev,
+          {
+            time: new Date().toLocaleTimeString(),
+            channel: activeChannel,
+            text: `🔧 Tool Executed [${executed.tool}]: ${JSON.stringify(executed.args || {})}`,
+            role: 'tool',
+            toolName: executed.tool,
+            toolArgs: executed.args,
+          },
+        ]);
+      }
+    }
+
     // Save AI response message
-    sendMessage(convId, 'ai', aiResult.replyText, 'Sale Brain AI', {
+    sendMessage(convId, 'ai', aiResult.replyText, `${state.currentOrg?.name || 'AI'} Assistant`, {
       executedTools: aiResult.executedTools,
     });
 
@@ -73,7 +99,7 @@ export const ChannelSimulator: React.FC = () => {
         {
           time: new Date().toLocaleTimeString(),
           channel: activeChannel,
-          text: `⚡ AUTO-DRAFT ORDER CREATED: #${aiResult.draftOrder.id || 'NEW'} for ${aiResult.draftOrder.customerName || customerName}`,
+          text: `⚡ AUTO-DRAFT ORDER CREATED: #${aiResult.draftOrder.id || 'NEW'} for ${aiResult.draftOrder.customerName || customerName} (Total: ${(aiResult.draftOrder.totalMMK || 0).toLocaleString()} MMK)`,
           role: 'system',
         },
       ]);
@@ -84,7 +110,7 @@ export const ChannelSimulator: React.FC = () => {
       {
         time: new Date().toLocaleTimeString(),
         channel: activeChannel,
-        text: `Sale Brain AI (${activeChannel.toUpperCase()} Bot): "${aiResult.replyText}"`,
+        text: `${state.currentOrg?.name || 'AI Store'} (${activeChannel.toUpperCase()} Bot): "${aiResult.replyText}"`,
         role: 'agent',
       },
     ]);
@@ -92,6 +118,9 @@ export const ChannelSimulator: React.FC = () => {
     setIsProcessing(false);
   };
 
+  // Dynamic presets based on actual products in store
+  const prod1 = state.products[0];
+  const prod2 = state.products[1] || prod1;
 
   return (
     <div className="p-6 space-y-6 max-w-7xl mx-auto">
@@ -106,7 +135,7 @@ export const ChannelSimulator: React.FC = () => {
             {isMM ? 'စမ်းသပ်မှု စင်တာ (Channel Simulator)' : 'Social Channel Simulator & AI Testing'}
           </h2>
           <p className="text-xs text-slate-500">
-            Simulate real customer messages across Telegram, Facebook & Web Chat to test live AI auto-responses and tool calling.
+            Simulate real customer messages across Telegram, Facebook & Web Chat. AI accesses your real inventory ({state.products.length} products) and executes live tool calling.
           </p>
         </div>
 
@@ -169,59 +198,109 @@ export const ChannelSimulator: React.FC = () => {
             </div>
           </div>
 
-          {/* Customer Metadata */}
-          <div className="grid grid-cols-2 gap-3 text-xs">
-            <div>
-              <label className="text-slate-500 block mb-1">Customer Name</label>
-              <div className="neu-inset rounded-xl p-2.5 flex items-center gap-2">
-                <User className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                <input
-                  type="text"
-                  value={customerName}
-                  onChange={(e) => setCustomerName(e.target.value)}
-                  className="w-full bg-transparent text-[#222222] font-medium focus:outline-none"
-                />
-              </div>
+          {/* Customer Account Selector & Metadata */}
+          <div className="space-y-2 text-xs">
+            <div className="flex items-center justify-between">
+              <label className="text-slate-600 font-semibold">
+                {isMM ? 'ဝယ်ယူသူ အကောင့် ရွေးချယ်ပါ' : 'Customer Account:'}
+              </label>
+              {state.customers.length > 0 && (
+                <span className="text-[10px] text-slate-500">
+                  {state.customers.length} registered in CRM
+                </span>
+              )}
             </div>
 
-            <div>
-              <label className="text-slate-500 block mb-1">Phone Number</label>
-              <div className="neu-inset rounded-xl p-2.5 flex items-center gap-2">
-                <Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                <input
-                  type="text"
-                  value={customerPhone}
-                  onChange={(e) => setCustomerPhone(e.target.value)}
-                  className="w-full bg-transparent text-[#222222] font-medium focus:outline-none"
-                />
+            {state.customers.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 pb-1">
+                {state.customers.slice(0, 4).map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => {
+                      setCustomerName(c.name);
+                      setCustomerPhone(c.phone);
+                    }}
+                    className={`px-2 py-1 rounded-lg text-[11px] font-medium transition ${
+                      customerPhone === c.phone
+                        ? 'neu-gold text-white font-bold'
+                        : 'neu-button text-[#222222] hover:text-black'
+                    }`}
+                  >
+                    {c.name} ({c.phone.slice(-4)})
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-slate-500 block mb-1">Customer Name</label>
+                <div className="neu-inset rounded-xl p-2.5 flex items-center gap-2">
+                  <User className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <input
+                    type="text"
+                    value={customerName}
+                    onChange={(e) => setCustomerName(e.target.value)}
+                    className="w-full bg-transparent text-[#222222] font-medium focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="text-slate-500 block mb-1">Phone Number</label>
+                <div className="neu-inset rounded-xl p-2.5 flex items-center gap-2">
+                  <Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <input
+                    type="text"
+                    value={customerPhone}
+                    onChange={(e) => setCustomerPhone(e.target.value)}
+                    className="w-full bg-transparent text-[#222222] font-medium focus:outline-none"
+                  />
+                </div>
               </div>
             </div>
           </div>
 
-          {/* Preset Prompts */}
+          {/* Preset Prompts based on User Store Catalog */}
           <div className="space-y-1.5 text-xs">
-            <span className="text-[11px] text-slate-500 font-semibold uppercase tracking-wider block">Quick Presets:</span>
+            <span className="text-[11px] text-slate-500 font-semibold uppercase tracking-wider block">
+              Quick Live Catalog Presets:
+            </span>
             <div className="flex flex-wrap gap-2">
+              {prod1 && (
+                <button
+                  type="button"
+                  onClick={() => setMessageInput(`Hi, do you have ${prod1.name} in stock? What is the price in MMK?`)}
+                  className="neu-button px-2.5 py-1.5 rounded-lg text-[11px] text-[#222222] hover:text-[#A98C63]"
+                >
+                  Price & Stock for {prod1.name.slice(0, 16)}...
+                </button>
+              )}
+              {prod1 && (
+                <button
+                  type="button"
+                  onClick={() => setMessageInput(`I want to order 1 unit of ${prod1.name}. My address is Kamayut, Yangon. Phone: ${customerPhone}. I want to pay via KPay.`)}
+                  className="neu-button px-2.5 py-1.5 rounded-lg text-[11px] text-[#222222] hover:text-[#A98C63]"
+                >
+                  Place Draft Order
+                </button>
+              )}
+              {prod2 && prod2 !== prod1 && (
+                <button
+                  type="button"
+                  onClick={() => setMessageInput(`What are the specifications of ${prod2.name}?`)}
+                  className="neu-button px-2.5 py-1.5 rounded-lg text-[11px] text-[#222222] hover:text-[#A98C63]"
+                >
+                  Specs for {prod2.name.slice(0, 16)}...
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => setMessageInput('Hi, do you have ASUS ROG Strix laptop in stock? What is the price?')}
+                onClick={() => setMessageInput('What are your delivery fees for Yangon and Mandalay? What payment methods do you accept?')}
                 className="neu-button px-2.5 py-1.5 rounded-lg text-[11px] text-[#222222] hover:text-[#A98C63]"
               >
-                Stock & Price Query
-              </button>
-              <button
-                type="button"
-                onClick={() => setMessageInput('I want to order 1 ASUS ROG Strix laptop. My address is Kamayut, Yangon. Phone: 09791234567')}
-                className="neu-button px-2.5 py-1.5 rounded-lg text-[11px] text-[#222222] hover:text-[#A98C63]"
-              >
-                Create Draft Order
-              </button>
-              <button
-                type="button"
-                onClick={() => setMessageInput('Can I get a 20% discount on 2 MacBooks?')}
-                className="neu-button px-2.5 py-1.5 rounded-lg text-[11px] text-[#222222] hover:text-[#A98C63]"
-              >
-                High-Risk Approval Trigger
+                Delivery & Payment Policy
               </button>
             </div>
           </div>
@@ -268,7 +347,7 @@ export const ChannelSimulator: React.FC = () => {
               <span>Real-Time AI Agent Execution Feed</span>
             </h3>
             <span className="text-[10px] neu-pill px-2.5 py-1 rounded-full text-emerald-700 font-mono font-bold flex items-center gap-1">
-              <CheckCircle2 className="w-3 h-3 text-emerald-600" /> Sale Brain Engine Active
+              <CheckCircle2 className="w-3 h-3 text-emerald-600" /> AI Commerce OS Engine Active
             </span>
           </div>
 
@@ -277,16 +356,21 @@ export const ChannelSimulator: React.FC = () => {
             {logs.map((log, idx) => (
               <div
                 key={idx}
-                className={`p-3 rounded-xl text-xs leading-relaxed space-y-1 ${
+                className={`p-3 rounded-xl text-xs leading-relaxed space-y-1.5 ${
                   log.role === 'user'
                     ? 'neu-button text-[#222222] border-l-4 border-[#C5A880]'
                     : log.role === 'agent'
                     ? 'neu-inset text-[#222222] border-l-4 border-emerald-600'
+                    : log.role === 'tool'
+                    ? 'bg-amber-50/80 text-amber-900 border border-amber-200'
                     : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
                 }`}
               >
                 <div className="flex items-center justify-between text-[10px] text-slate-500">
-                  <span className="uppercase font-mono font-bold text-slate-500">{log.channel}</span>
+                  <span className="uppercase font-mono font-bold flex items-center gap-1 text-slate-600">
+                    {log.role === 'tool' && <Wrench className="w-3 h-3 text-amber-600" />}
+                    {log.channel}
+                  </span>
                   <span className="font-mono">{log.time}</span>
                 </div>
                 <p className="font-medium whitespace-pre-wrap">{log.text}</p>

@@ -15,7 +15,6 @@ import {
   AuditLog,
   OrderStatus,
   CampaignStatus,
-  ChannelType
 } from '../types';
 import {
   DEMO_ORGANIZATION,
@@ -30,22 +29,36 @@ import {
   INITIAL_APPROVALS,
   INITIAL_RECOMMENDATIONS,
   INITIAL_KNOWLEDGE,
-  INITIAL_AUDIT_LOGS
+  INITIAL_AUDIT_LOGS,
+  SHOP_A_ORGANIZATION,
+  SHOP_A_PRODUCTS,
+  SHOP_B_ORGANIZATION,
+  SHOP_B_PRODUCTS,
 } from '../data/seedData';
 
 import {
   syncProductToSupabase,
+  syncCustomerToSupabase,
   syncOrderToSupabase,
   syncApprovalToSupabase,
+  syncCampaignToSupabase,
   syncConversationToSupabase,
   syncMessageToSupabase,
+  syncAuditLogToSupabase,
   fetchProductsFromSupabase,
+  fetchCustomersFromSupabase,
   fetchOrdersFromSupabase,
   fetchConversationsFromSupabase,
+  fetchCampaignsFromSupabase,
+  fetchApprovalsFromSupabase,
+  fetchAuditLogsFromSupabase,
   ensureOrganizationInSupabase,
+  verifyUserOrgMembership,
+  getCurrentUser,
+  DEFAULT_DEMO_ORG_UUID,
 } from './supabase';
 
-const STORAGE_KEY = 'ai_commerce_os_state_v1';
+const STORAGE_KEY = 'ai_commerce_os_state_v2';
 
 export interface AppState {
   currentOrg: Organization;
@@ -61,7 +74,10 @@ export interface AppState {
   recommendations: AIRecommendation[];
   knowledgeDocs: KnowledgeDoc[];
   auditLogs: AuditLog[];
-  language: 'en' | 'my'; // English or Myanmar Language
+  language: 'en' | 'my';
+  accessDenied: boolean;
+  accessErrorMessage?: string;
+  knownOrganizations: Organization[];
 }
 
 const getDefaultState = (): AppState => ({
@@ -79,6 +95,8 @@ const getDefaultState = (): AppState => ({
   knowledgeDocs: INITIAL_KNOWLEDGE,
   auditLogs: INITIAL_AUDIT_LOGS,
   language: 'en',
+  accessDenied: false,
+  knownOrganizations: [DEMO_ORGANIZATION, SHOP_A_ORGANIZATION, SHOP_B_ORGANIZATION],
 });
 
 class StoreService {
@@ -93,54 +111,7 @@ class StoreService {
   public async initFromSupabase() {
     try {
       const orgId = this.state.currentOrg?.id || DEMO_ORGANIZATION.id;
-      const isDemo = orgId === DEMO_ORGANIZATION.id || this.state.currentOrg?.name?.toLowerCase().includes('novatech');
-
-      if (isDemo) {
-        await ensureOrganizationInSupabase(orgId, this.state.currentOrg?.name);
-        const [dbProducts, dbOrders, dbConvs] = await Promise.all([
-          fetchProductsFromSupabase(orgId),
-          fetchOrdersFromSupabase(orgId),
-          fetchConversationsFromSupabase(orgId),
-        ]);
-
-        if (dbProducts && dbProducts.length > 0) {
-          this.state.products = dbProducts;
-        } else {
-          for (const p of INITIAL_PRODUCTS) {
-            await syncProductToSupabase(p);
-          }
-        }
-
-        if (dbOrders && dbOrders.length > 0) {
-          this.state.orders = dbOrders;
-        } else {
-          for (const o of INITIAL_ORDERS) {
-            await syncOrderToSupabase(o);
-          }
-        }
-
-        if (dbConvs && dbConvs.length > 0) {
-          this.state.conversations = dbConvs.map((row: any) => ({
-            id: row.id,
-            organizationId: row.org_id || orgId,
-            channel: row.channel || 'web_chat',
-            customerId: row.customer_id,
-            unread: false,
-            priority: 'medium',
-            leadTemperature: 'warm',
-            aiConfidenceScore: 90,
-            humanHandoffRequired: false,
-            status: row.status || 'active',
-            assignedToRole: 'sales',
-            lastMessageText: row.last_message || '',
-            updatedAt: row.updated_at || new Date().toISOString(),
-          }));
-        }
-      } else {
-        await this.switchOrganization(this.state.currentOrg);
-      }
-
-      this.saveState();
+      await this.switchOrganization(this.state.currentOrg);
     } catch (err) {
       console.warn('[Store DB Init Notice]:', err);
     }
@@ -155,6 +126,17 @@ class StoreService {
           return {
             ...getDefaultState(),
             ...parsed,
+            knownOrganizations: [
+              DEMO_ORGANIZATION,
+              SHOP_A_ORGANIZATION,
+              SHOP_B_ORGANIZATION,
+              ...(parsed.knownOrganizations || []).filter(
+                (o: Organization) =>
+                  o.id !== DEMO_ORGANIZATION.id &&
+                  o.id !== SHOP_A_ORGANIZATION.id &&
+                  o.id !== SHOP_B_ORGANIZATION.id
+              ),
+            ],
           };
         }
       }
@@ -168,7 +150,7 @@ class StoreService {
     try {
       if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
-        if (this.state.currentOrg?.id && this.state.currentOrg.id !== DEMO_ORGANIZATION.id) {
+        if (this.state.currentOrg?.id) {
           const orgData = {
             products: this.state.products,
             customers: this.state.customers,
@@ -218,11 +200,84 @@ class StoreService {
     this.saveState();
   }
 
-  public async switchOrganization(org: Organization) {
-    this.state.currentOrg = org;
+  public addKnownOrganization(org: Organization) {
+    const exists = this.state.knownOrganizations.some((o) => o.id === org.id);
+    if (!exists) {
+      this.state.knownOrganizations.push(org);
+      this.saveState();
+    }
+  }
+
+  /**
+   * STRICT ORGANIZATION SWITCHER & TENANT ISOLATION
+   * 1. Resets state immediately (prevents leaking previous tenant data)
+   * 2. Checks authentication & authorization
+   * 3. Loads strictly isolated data for target organization
+   */
+  public async switchOrganization(org: Organization, customUserId?: string) {
     const isDemo = org.id === DEMO_ORGANIZATION.id || org.name.toLowerCase().includes('novatech');
+    const isShopA = org.id === SHOP_A_ORGANIZATION.id;
+    const isShopB = org.id === SHOP_B_ORGANIZATION.id;
+
+    // Reset access denied banner
+    this.state.accessDenied = false;
+    this.state.accessErrorMessage = undefined;
+
+    // Strict Tenant Security Check:
+    // If not a built-in demo/test store, verify current user has membership in this store
+    if (!isDemo && !isShopA && !isShopB) {
+      try {
+        const currentUser = await getCurrentUser();
+        const effectiveUserId = customUserId || currentUser?.id || this.state.user.id;
+        const isMember = await verifyUserOrgMembership(effectiveUserId, org.id);
+
+        if (!isMember) {
+          // Strictly reject access
+          this.state.currentOrg = org;
+          this.state.accessDenied = true;
+          this.state.accessErrorMessage = `Access Denied: You are not a member of "${org.name}". Tenant data isolation prevented loading this store's private catalog, customers, and orders.`;
+          // Clear all tenant data
+          this.state.products = [];
+          this.state.customers = [];
+          this.state.conversations = [];
+          this.state.messages = [];
+          this.state.orders = [];
+          this.state.campaigns = [];
+          this.state.scheduledPosts = [];
+          this.state.approvals = [];
+          this.state.recommendations = [];
+          this.state.knowledgeDocs = [];
+          this.state.auditLogs = [];
+          this.saveState();
+          return;
+        }
+      } catch (err) {
+        console.warn('[Tenant Access Check Exception]:', err);
+      }
+    }
+
+    // Assign new active organization
+    this.state.currentOrg = org;
+    this.addKnownOrganization(org);
+
+    // Completely wipe previous organization state before loading new data
+    this.state.products = [];
+    this.state.customers = [];
+    this.state.conversations = [];
+    this.state.messages = [];
+    this.state.orders = [];
+    this.state.campaigns = [];
+    this.state.scheduledPosts = [];
+    this.state.approvals = [];
+    this.state.recommendations = [];
+    this.state.knowledgeDocs = [];
+    this.state.auditLogs = [];
+
+    // Ensure org exists in database foreign key pool
+    await ensureOrganizationInSupabase(org.id, org.name);
 
     if (isDemo) {
+      // 1. Demo Store (NovaTech Myanmar)
       this.state.products = INITIAL_PRODUCTS;
       this.state.customers = INITIAL_CUSTOMERS;
       this.state.conversations = INITIAL_CONVERSATIONS;
@@ -234,89 +289,258 @@ class StoreService {
       this.state.recommendations = INITIAL_RECOMMENDATIONS;
       this.state.knowledgeDocs = INITIAL_KNOWLEDGE;
       this.state.auditLogs = INITIAL_AUDIT_LOGS;
-    } else {
-      let loadedLocal = false;
-      if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
-        const saved = localStorage.getItem(`ai_commerce_os_org_${org.id}`);
-        if (saved) {
-          try {
-            const parsed = JSON.parse(saved);
-            this.state.products = parsed.products || [];
-            this.state.customers = parsed.customers || [];
-            this.state.conversations = parsed.conversations || [];
-            this.state.messages = parsed.messages || [];
-            this.state.orders = parsed.orders || [];
-            this.state.campaigns = parsed.campaigns || [];
-            this.state.scheduledPosts = parsed.scheduledPosts || [];
-            this.state.approvals = parsed.approvals || [];
-            this.state.recommendations = parsed.recommendations || [];
-            this.state.knowledgeDocs = parsed.knowledgeDocs || [];
-            this.state.auditLogs = parsed.auditLogs || [];
-            loadedLocal = true;
-          } catch (e) {
-            console.warn('Failed to parse org local state:', e);
-          }
-        }
-      }
 
-      if (!loadedLocal) {
-        this.state.products = [];
-        this.state.customers = [];
-        this.state.conversations = [];
-        this.state.messages = [];
-        this.state.orders = [];
-        this.state.campaigns = [];
-        this.state.scheduledPosts = [];
-        this.state.approvals = [];
-        this.state.recommendations = [
-          {
-            id: `rec_welcome_${org.id}`,
-            organizationId: org.id,
-            title: `Welcome to ${org.name}!`,
-            summary: `Your custom business store for ${org.name} (${org.country || 'Myanmar'}) is active. Add your first product, connect sales channels, or launch AI Campaign Autopilot.`,
-            supportingData: `Active Store: ${org.name}`,
-            suggestedAction: 'Add product or configure AI channels',
-            actionType: 'restock',
-            confidenceScore: 99,
-            dismissed: false,
-            createdAt: new Date().toISOString(),
-          },
-        ];
-        this.state.knowledgeDocs = [
-          {
-            id: `doc_welcome_${org.id}`,
-            organizationId: org.id,
-            title: `${org.name} Store Configuration`,
-            category: 'faq',
-            content: `Store Name: ${org.name}\nCountry: ${org.country || 'Myanmar'}\nCurrency: ${org.currency || 'MMK'}\nTone of Voice: ${org.toneOfVoice || 'Friendly, professional'}`,
-            updatedAt: new Date().toISOString(),
-          },
-        ];
-        this.state.auditLogs = [
-          {
-            id: `log_init_${org.id}`,
-            organizationId: org.id,
-            actor: 'System',
-            action: 'activateStore',
-            details: `Activated business store workspace for "${org.name}"`,
-            timestamp: new Date().toISOString(),
-          },
-        ];
-      }
-
+      // Seed/sync to Supabase asynchronously
       try {
-        const [dbProducts, dbOrders, dbConvs] = await Promise.all([
+        const [dbProducts, dbOrders] = await Promise.all([
           fetchProductsFromSupabase(org.id),
           fetchOrdersFromSupabase(org.id),
-          fetchConversationsFromSupabase(org.id),
         ]);
-
         if (dbProducts && dbProducts.length > 0) {
           this.state.products = dbProducts;
+        } else {
+          for (const p of INITIAL_PRODUCTS) await syncProductToSupabase(p);
         }
         if (dbOrders && dbOrders.length > 0) {
           this.state.orders = dbOrders;
+        } else {
+          for (const o of INITIAL_ORDERS) await syncOrderToSupabase(o);
         }
+      } catch (e) {
+        console.warn('Demo sync check:', e);
+      }
+    } else if (isShopA) {
+      // 2. Shop A (Yangon Silk & Fashion) - Completely isolated products & orders
+      this.state.products = SHOP_A_PRODUCTS;
+      this.state.customers = [
+        {
+          id: 'cust_shop_a_01',
+          organizationId: SHOP_A_ORGANIZATION.id,
+          name: 'Daw Hla Hla Win',
+          phone: '09795551122',
+          country: 'Myanmar',
+          language: 'my',
+          messagingHandles: { telegram: '@dawhlawin' },
+          lifecycleStage: 'customer',
+          tags: ['silk-collector', 'vip', 'repeat'],
+          notes: ['Prefers natural dyes and Inle lotus silk products.'],
+          totalOrders: 3,
+          totalSpentMMK: 360000,
+          averageOrderValueMMK: 120000,
+          productInterests: ['Silk & Scarves'],
+          buyingIntentScore: 92,
+          priceSensitivity: 'low',
+          churnRisk: 'low',
+          aiSummary: 'High-value repeat customer for artisan silk scarves.',
+          marketingConsent: true,
+          createdAt: new Date().toISOString(),
+          lastInteractionAt: new Date().toISOString(),
+        },
+      ];
+      this.state.conversations = [];
+      this.state.messages = [];
+      this.state.orders = [
+        {
+          id: 'ord_shop_a_101',
+          organizationId: SHOP_A_ORGANIZATION.id,
+          customerId: 'cust_shop_a_01',
+          customerName: 'Daw Hla Hla Win',
+          customerPhone: '09795551122',
+          channel: 'telegram',
+          items: [
+            {
+              productId: 'prod_shop_a_01',
+              productName: 'Artisan Inle Lotus Silk Scarf',
+              sku: 'SHA-SILK-001',
+              quantity: 1,
+              unitPriceMMK: 120000,
+              unitPriceUSD: 60,
+              totalMMK: 120000,
+            },
+          ],
+          subtotalMMK: 120000,
+          discountMMK: 0,
+          deliveryFeeMMK: 3000,
+          totalMMK: 123000,
+          totalUSD: 62,
+          status: 'confirmed',
+          paymentMethod: 'kpay',
+          paymentStatus: 'paid',
+          deliveryAddress: 'Bahan Township, Yangon',
+          createdViaAI: true,
+          createdAt: new Date(Date.now() - 3600000).toISOString(),
+        },
+      ];
+      this.state.campaigns = [];
+      this.state.scheduledPosts = [];
+      this.state.approvals = [];
+      this.state.recommendations = [
+        {
+          id: `rec_${org.id}`,
+          organizationId: org.id,
+          title: 'Shop A Active: Silk & Fashion Catalog Loaded',
+          summary: 'Isolated catalog loaded with Inle Lotus Silk Scarf & Linen Kurta. AI tools will only search Shop A products.',
+          supportingData: 'Shop A Tenant Isolated',
+          suggestedAction: 'Test Telegram simulator or create draft orders',
+          actionType: 'restock',
+          confidenceScore: 99,
+          dismissed: false,
+          createdAt: new Date().toISOString(),
+        },
+      ];
+      this.state.knowledgeDocs = [
+        {
+          id: `know_${org.id}`,
+          organizationId: org.id,
+          category: 'faq',
+          title: 'Shop A Silk Care & Warranty',
+          content: 'Dry clean only for Lotus silk products. Exchange accepted within 3 days.',
+          updatedAt: new Date().toISOString(),
+        },
+      ];
+      this.state.auditLogs = [
+        {
+          id: `log_${Date.now()}`,
+          organizationId: org.id,
+          actor: 'System',
+          action: 'switchOrganization',
+          details: 'Switched to isolated workspace: Shop A (Yangon Silk & Fashion)',
+          timestamp: new Date().toISOString(),
+        },
+      ];
+
+      // Sync Shop A products to Supabase
+      try {
+        for (const p of SHOP_A_PRODUCTS) await syncProductToSupabase(p);
+      } catch (e) {
+        console.warn('Shop A sync error:', e);
+      }
+    } else if (isShopB) {
+      // 3. Shop B (Mandalay Smart Gadgets) - Completely isolated audio & gadget catalog
+      this.state.products = SHOP_B_PRODUCTS;
+      this.state.customers = [
+        {
+          id: 'cust_shop_b_01',
+          organizationId: SHOP_B_ORGANIZATION.id,
+          name: 'Ko Min Thu',
+          phone: '09450009988',
+          country: 'Myanmar',
+          language: 'en',
+          messagingHandles: { telegram: '@kominthu' },
+          lifecycleStage: 'qualified',
+          tags: ['audiophile', 'tech-reviewer'],
+          notes: ['Interested in Spatial ANC Wireless Headphones.'],
+          totalOrders: 1,
+          totalSpentMMK: 195000,
+          averageOrderValueMMK: 195000,
+          productInterests: ['Audio'],
+          buyingIntentScore: 88,
+          priceSensitivity: 'medium',
+          churnRisk: 'low',
+          aiSummary: 'Customer seeking active noise cancelling audio gear.',
+          marketingConsent: true,
+          createdAt: new Date().toISOString(),
+          lastInteractionAt: new Date().toISOString(),
+        },
+      ];
+      this.state.conversations = [];
+      this.state.messages = [];
+      this.state.orders = [
+        {
+          id: 'ord_shop_b_201',
+          organizationId: SHOP_B_ORGANIZATION.id,
+          customerId: 'cust_shop_b_01',
+          customerName: 'Ko Min Thu',
+          customerPhone: '09450009988',
+          channel: 'web_chat',
+          items: [
+            {
+              productId: 'prod_shop_b_01',
+              productName: 'Spatial ANC Wireless Headphones',
+              sku: 'SHB-AUDIO-001',
+              quantity: 1,
+              unitPriceMMK: 195000,
+              unitPriceUSD: 98,
+              totalMMK: 195000,
+            },
+          ],
+          subtotalMMK: 195000,
+          discountMMK: 0,
+          deliveryFeeMMK: 3000,
+          totalMMK: 198000,
+          totalUSD: 99,
+          status: 'draft',
+          paymentMethod: 'kpay',
+          paymentStatus: 'pending',
+          deliveryAddress: 'Chanayethazan, Mandalay',
+          createdViaAI: true,
+          createdAt: new Date().toISOString(),
+        },
+      ];
+      this.state.campaigns = [];
+      this.state.scheduledPosts = [];
+      this.state.approvals = [];
+      this.state.recommendations = [
+        {
+          id: `rec_${org.id}`,
+          organizationId: org.id,
+          title: 'Shop B Active: Smart Gadgets & Audio Loaded',
+          summary: 'Isolated catalog loaded with Spatial ANC Headphones & Fitness Smartwatch. AI tools will only search Shop B items.',
+          supportingData: 'Shop B Tenant Isolated',
+          suggestedAction: 'Test AI tools or check inventory',
+          actionType: 'restock',
+          confidenceScore: 99,
+          dismissed: false,
+          createdAt: new Date().toISOString(),
+        },
+      ];
+      this.state.knowledgeDocs = [
+        {
+          id: `know_${org.id}`,
+          organizationId: org.id,
+          category: 'faq',
+          title: 'Shop B Smart Gadgets Delivery & Warranty',
+          content: 'Mandalay same-day delivery. 6-month official warranty on all smart wearables.',
+          updatedAt: new Date().toISOString(),
+        },
+      ];
+      this.state.auditLogs = [
+        {
+          id: `log_${Date.now()}`,
+          organizationId: org.id,
+          actor: 'System',
+          action: 'switchOrganization',
+          details: 'Switched to isolated workspace: Shop B (Mandalay Smart Gadgets)',
+          timestamp: new Date().toISOString(),
+        },
+      ];
+
+      // Sync Shop B products to Supabase
+      try {
+        for (const p of SHOP_B_PRODUCTS) await syncProductToSupabase(p);
+      } catch (e) {
+        console.warn('Shop B sync error:', e);
+      }
+    } else {
+      // 4. Custom User Store: Query Supabase strictly for org.id
+      try {
+        const [dbProducts, dbOrders, dbCusts, dbConvs, dbCamps, dbApprovals, dbLogs] = await Promise.all([
+          fetchProductsFromSupabase(org.id),
+          fetchOrdersFromSupabase(org.id),
+          fetchCustomersFromSupabase(org.id),
+          fetchConversationsFromSupabase(org.id),
+          fetchCampaignsFromSupabase(org.id),
+          fetchApprovalsFromSupabase(org.id),
+          fetchAuditLogsFromSupabase(org.id),
+        ]);
+
+        this.state.products = dbProducts || [];
+        this.state.orders = dbOrders || [];
+        this.state.customers = dbCusts || [];
+        this.state.campaigns = dbCamps || [];
+        this.state.approvals = dbApprovals || [];
+        this.state.auditLogs = dbLogs || [];
+
         if (dbConvs && dbConvs.length > 0) {
           this.state.conversations = dbConvs.map((row: any) => ({
             id: row.id,
@@ -334,8 +558,23 @@ class StoreService {
             updatedAt: row.updated_at || new Date().toISOString(),
           }));
         }
-      } catch (e) {
-        console.warn('Failed to fetch org data from Supabase:', e);
+
+        this.state.recommendations = [
+          {
+            id: `rec_${org.id}`,
+            organizationId: org.id,
+            title: `Welcome to ${org.name}!`,
+            summary: `Active isolated workspace for ${org.name} (${org.country || 'Myanmar'}). Products and orders here are strictly isolated from all other stores.`,
+            supportingData: `Active Store: ${org.name}`,
+            suggestedAction: 'Add product or configure AI channels',
+            actionType: 'restock',
+            confidenceScore: 99,
+            dismissed: false,
+            createdAt: new Date().toISOString(),
+          },
+        ];
+      } catch (err) {
+        console.warn('Failed to load custom store from Supabase:', err);
       }
     }
 
@@ -354,6 +593,7 @@ class StoreService {
     };
     this.state.auditLogs = [log, ...this.state.auditLogs];
     this.saveState();
+    syncAuditLogToSupabase(log);
   }
 
   // --- Products & Inventory ---
@@ -365,7 +605,7 @@ class StoreService {
       createdAt: new Date().toISOString(),
     };
     this.state.products.push(newProduct);
-    this.logAction('User', 'addProduct', `Added product: ${newProduct.name} (SKU: ${newProduct.sku})`);
+    this.logAction('User', 'addProduct', `Added product: ${newProduct.name} (SKU: ${newProduct.sku}) to ${this.state.currentOrg.name}`);
     this.saveState();
     syncProductToSupabase(newProduct);
     return newProduct;
@@ -374,7 +614,7 @@ class StoreService {
   public updateProduct(id: string, updates: Partial<Product>) {
     this.state.products = this.state.products.map((p) => {
       if (p.id === id) {
-        const updated = { ...p, ...updates };
+        const updated = { ...p, ...updates, organizationId: this.state.currentOrg.id };
         syncProductToSupabase(updated);
         return updated;
       }
@@ -395,8 +635,29 @@ class StoreService {
   }
 
   // --- Customers (CRM) ---
+  public addCustomer(cust: Omit<CustomerProfile, 'id' | 'organizationId' | 'createdAt'>) {
+    const newCust: CustomerProfile = {
+      ...cust,
+      id: `cust_${Date.now()}`,
+      organizationId: this.state.currentOrg.id,
+      createdAt: new Date().toISOString(),
+    };
+    this.state.customers.unshift(newCust);
+    this.logAction('User', 'addCustomer', `Added customer: ${newCust.name}`);
+    this.saveState();
+    syncCustomerToSupabase(newCust);
+    return newCust;
+  }
+
   public updateCustomer(id: string, updates: Partial<CustomerProfile>) {
-    this.state.customers = this.state.customers.map((c) => (c.id === id ? { ...c, ...updates } : c));
+    this.state.customers = this.state.customers.map((c) => {
+      if (c.id === id) {
+        const updated = { ...c, ...updates, organizationId: this.state.currentOrg.id };
+        syncCustomerToSupabase(updated);
+        return updated;
+      }
+      return c;
+    });
     this.saveState();
   }
 
@@ -406,6 +667,7 @@ class StoreService {
       customer.notes.push(noteText);
       this.logAction('AI Agent', 'addCustomerNote', `Added note to customer ${customer.name}: ${noteText}`);
       this.saveState();
+      syncCustomerToSupabase(customer);
     }
   }
 
@@ -450,7 +712,9 @@ class StoreService {
 
     syncMessageToSupabase({
       conversationId,
+      orgId: this.state.currentOrg.id,
       sender,
+      senderName,
       text,
     });
 
@@ -477,7 +741,7 @@ class StoreService {
       }
     });
 
-    this.logAction('AI Sales Agent', 'createDraftOrder', `Created draft order ${newOrder.id} for ${newOrder.customerName}`);
+    this.logAction('AI Sales Agent', 'createDraftOrder', `Created draft order ${newOrder.id} for ${newOrder.customerName} in ${this.state.currentOrg.name}`);
     this.saveState();
     syncOrderToSupabase(newOrder);
     return newOrder;
@@ -508,6 +772,7 @@ class StoreService {
         customer.totalSpentMMK += order.totalMMK;
         customer.averageOrderValueMMK = Math.round(customer.totalSpentMMK / customer.totalOrders);
         customer.lifecycleStage = customer.totalOrders > 1 ? 'repeat' : 'customer';
+        syncCustomerToSupabase(customer);
       }
     } else if (newStatus === 'cancelled' || newStatus === 'refunded') {
       // Release reservation if cancelled from draft
@@ -566,6 +831,7 @@ class StoreService {
 
     this.logAction('Campaign Autopilot', 'addCampaign', `Generated campaign "${newCamp.title}" with $${newCamp.budgetUSD} budget`);
     this.saveState();
+    syncCampaignToSupabase(newCamp);
     return newCamp;
   }
 
@@ -575,6 +841,7 @@ class StoreService {
       camp.status = status;
       this.logAction('User', 'updateCampaignStatus', `Updated campaign "${camp.title}" status to ${status}`);
       this.saveState();
+      syncCampaignToSupabase(camp);
     }
   }
 
@@ -646,10 +913,12 @@ export function useAppStore() {
     resetDemoData: () => store.resetDemoData(),
     setLanguage: (lang: 'en' | 'my') => store.setLanguage(lang),
     setRole: (role: UserProfile['role']) => store.setRole(role),
-    switchOrganization: (org: Organization) => store.switchOrganization(org),
+    switchOrganization: (org: Organization, customUserId?: string) => store.switchOrganization(org, customUserId),
+    addKnownOrganization: (org: Organization) => store.addKnownOrganization(org),
     addProduct: (p: Parameters<typeof store.addProduct>[0]) => store.addProduct(p),
     updateProduct: (id: string, updates: Parameters<typeof store.updateProduct>[1]) => store.updateProduct(id, updates),
     adjustInventory: (id: string, delta: number, reason: string) => store.adjustInventory(id, delta, reason),
+    addCustomer: (c: Parameters<typeof store.addCustomer>[0]) => store.addCustomer(c),
     updateCustomer: (id: string, updates: Parameters<typeof store.updateCustomer>[1]) => store.updateCustomer(id, updates),
     addCustomerNote: (id: string, note: string) => store.addCustomerNote(id, note),
     sendMessage: (...args: Parameters<typeof store.sendMessage>) => store.sendMessage(...args),

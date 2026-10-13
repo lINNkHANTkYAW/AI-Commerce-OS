@@ -13,7 +13,7 @@ export const AICopilotDrawer: React.FC<AICopilotDrawerProps> = ({ isOpen, onClos
   const [messages, setMessages] = useState<Array<{ sender: 'user' | 'ai'; text: string }>>([
     {
       sender: 'ai',
-      text: 'Hello Aung Kyaw! I am your Sale Brain Business Copilot. How can I assist your business decisions today?',
+      text: 'Hello Aung Kyaw! I am your AI Commerce OS Business Copilot. How can I assist your business decisions today?',
     },
   ]);
   const [inputQuery, setInputQuery] = useState('');
@@ -86,7 +86,7 @@ export const AICopilotDrawer: React.FC<AICopilotDrawerProps> = ({ isOpen, onClos
               <Sparkles className="w-4 h-4 text-white animate-pulse" />
             </div>
             <div>
-              <h3 className="font-bold text-xs text-[#222222]">Sale Brain Copilot</h3>
+              <h3 className="font-bold text-xs text-[#222222]">AI Commerce OS Copilot</h3>
               <p className="text-[10px] text-[#A98C63] font-semibold">Action-Taking AI Assistant</p>
             </div>
           </div>

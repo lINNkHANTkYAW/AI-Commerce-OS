@@ -1,5 +1,12 @@
 import { store } from './store';
 import { FunctionDeclaration, Type } from '@google/genai';
+import {
+  toValidUuid,
+  syncOrderToSupabase,
+  syncApprovalToSupabase,
+  syncCustomerToSupabase,
+  DEFAULT_DEMO_ORG_UUID
+} from './supabase';
 
 export const AI_TOOL_DECLARATIONS: FunctionDeclaration[] = [
   {
@@ -152,75 +159,123 @@ export const AI_TOOL_DECLARATIONS: FunctionDeclaration[] = [
   },
 ];
 
-export async function executeAITool(toolName: string, args: any): Promise<any> {
+export async function executeAITool(
+  toolName: string,
+  args: any,
+  context?: { products?: any[]; customers?: any[]; knowledgeDocs?: any[]; orgId?: string; orgName?: string }
+): Promise<any> {
   const state = store.getState();
+  const targetOrgId = context?.orgId || state.currentOrg?.id || DEFAULT_DEMO_ORG_UUID;
+  const isMatchingStore = state.currentOrg?.id === targetOrgId;
+
+  // Strict tenant isolation: Use ONLY products provided in context for this org,
+  // or if matching current store, use store products. NEVER fallback to another store's products!
+  const products = (context?.products && context.products.length > 0)
+    ? context.products
+    : (isMatchingStore ? state.products : []);
+
+  const customers = (context?.customers && context.customers.length > 0)
+    ? context.customers
+    : (isMatchingStore ? state.customers : []);
+
+  const knowledgeDocs = (context?.knowledgeDocs && context.knowledgeDocs.length > 0)
+    ? context.knowledgeDocs
+    : (isMatchingStore ? state.knowledgeDocs : []);
 
   switch (toolName) {
     case 'search_products': {
       const { query, category, maxPriceMMK } = args;
       const lower = (query || '').toLowerCase();
-      const results = state.products.filter((p) => {
-        if (!p.isActive) return false;
-        if (category && p.category.toLowerCase() !== category.toLowerCase()) return false;
+      const results = products.filter((p: any) => {
+        if (p.isActive === false) return false;
+        if (category && p.category && p.category.toLowerCase() !== category.toLowerCase()) return false;
         if (maxPriceMMK && p.priceMMK > maxPriceMMK) return false;
         if (!lower) return true;
         return (
-          p.name.toLowerCase().includes(lower) ||
-          p.description.toLowerCase().includes(lower) ||
-          p.category.toLowerCase().includes(lower) ||
-          p.tags.some((t) => t.toLowerCase().includes(lower))
+          (p.name && p.name.toLowerCase().includes(lower)) ||
+          (p.description && p.description.toLowerCase().includes(lower)) ||
+          (p.category && p.category.toLowerCase().includes(lower)) ||
+          (Array.isArray(p.tags) && p.tags.some((t: string) => t.toLowerCase().includes(lower)))
         );
       });
-      store.logAction('AI Agent', 'search_products', `Searched catalogue for: "${query || 'all'}" -> Found ${results.length} items`);
+      if (isMatchingStore) {
+        store.logAction('AI Agent', 'search_products', `Searched catalogue for: "${query || 'all'}" -> Found ${results.length} items in ${context?.orgName || 'Store'}`);
+      }
       return { count: results.length, products: results };
     }
 
     case 'get_product_details': {
-      const prod = state.products.find((p) => p.id === args.productId || p.sku === args.productId);
-      if (!prod) return { error: `Product with ID/SKU ${args.productId} not found.` };
-      store.logAction('AI Agent', 'get_product_details', `Retrieved details for ${prod.name}`);
+      const prod = products.find((p: any) =>
+        p.id === args.productId ||
+        p.sku === args.productId ||
+        (p.name && p.name.toLowerCase() === (args.productId || '').toLowerCase())
+      );
+      if (!prod) return { error: `Product with ID/SKU ${args.productId} not found in this store.` };
+      if (isMatchingStore) {
+        store.logAction('AI Agent', 'get_product_details', `Retrieved details for ${prod.name}`);
+      }
       return prod;
     }
 
     case 'check_inventory': {
       const ids: string[] = args.productIds || [];
-      const stockInfo = state.products
-        .filter((p) => ids.includes(p.id))
-        .map((p) => ({
+      const stockInfo = products
+        .filter((p: any) => ids.includes(p.id) || ids.includes(p.sku) || ids.includes(p.name))
+        .map((p: any) => ({
           id: p.id,
           name: p.name,
-          stockQuantity: p.stockQuantity,
-          reservedQuantity: p.reservedQuantity,
-          availableStock: Math.max(0, p.stockQuantity - p.reservedQuantity),
-          isLowStock: p.stockQuantity <= p.lowStockThreshold,
+          stockQuantity: p.stockQuantity ?? 0,
+          reservedQuantity: p.reservedQuantity ?? 0,
+          availableStock: Math.max(0, (p.stockQuantity ?? 0) - (p.reservedQuantity ?? 0)),
+          isLowStock: (p.stockQuantity ?? 0) <= (p.lowStockThreshold ?? 5),
         }));
-      store.logAction('AI Agent', 'check_inventory', `Checked stock for ${ids.length} products`);
+      if (isMatchingStore) {
+        store.logAction('AI Agent', 'check_inventory', `Checked stock for ${ids.length} products`);
+      }
       return { inventory: stockInfo };
     }
 
     case 'get_customer_profile': {
-      const cust = state.customers.find((c) => c.id === args.customerId);
-      if (!cust) return { error: `Customer with ID ${args.customerId} not found.` };
-      store.logAction('AI Agent', 'get_customer_profile', `Accessed CRM profile for ${cust.name}`);
+      const cust = customers.find((c: any) =>
+        c.id === args.customerId ||
+        c.phone === args.customerId ||
+        c.name === args.customerId
+      );
+      if (!cust) return { error: `Customer with ID ${args.customerId} not found in this organization.` };
+      if (isMatchingStore) {
+        store.logAction('AI Agent', 'get_customer_profile', `Accessed CRM profile for ${cust.name}`);
+      }
       return cust;
     }
 
     case 'update_customer_profile': {
       const { customerId, tagsToAdd, buyingIntentScore } = args;
-      const cust = state.customers.find((c) => c.id === customerId);
-      if (!cust) return { error: 'Customer not found' };
+      const cust = customers.find((c: any) => c.id === customerId);
+      if (!cust) return { error: 'Customer not found in this store' };
 
-      const updatedTags = Array.from(new Set([...cust.tags, ...(tagsToAdd || [])]));
-      store.updateCustomer(customerId, {
-        tags: updatedTags,
-        buyingIntentScore: buyingIntentScore !== undefined ? buyingIntentScore : cust.buyingIntentScore,
-      });
-      store.logAction('AI Agent', 'update_customer_profile', `Updated tags/intent for customer ${cust.name}`);
+      const currentTags = Array.isArray(cust.tags) ? cust.tags : [];
+      const updatedTags = Array.from(new Set([...currentTags, ...(tagsToAdd || [])]));
+      if (isMatchingStore) {
+        store.updateCustomer(customerId, {
+          tags: updatedTags,
+          buyingIntentScore: buyingIntentScore !== undefined ? buyingIntentScore : cust.buyingIntentScore,
+        });
+        store.logAction('AI Agent', 'update_customer_profile', `Updated tags/intent for customer ${cust.name}`);
+      } else {
+        syncCustomerToSupabase({
+          ...cust,
+          organizationId: targetOrgId,
+          tags: updatedTags,
+          buyingIntentScore: buyingIntentScore !== undefined ? buyingIntentScore : cust.buyingIntentScore,
+        });
+      }
       return { success: true, customerId, updatedTags };
     }
 
     case 'add_customer_note': {
-      store.addCustomerNote(args.customerId, args.noteText);
+      if (isMatchingStore) {
+        store.addCustomerNote(args.customerId, args.noteText);
+      }
       return { success: true, message: 'Note added to customer profile.' };
     }
 
@@ -230,26 +285,26 @@ export async function executeAITool(toolName: string, args: any): Promise<any> {
       const orderItems = [];
 
       for (const item of items) {
-        const prod = state.products.find((p) => p.id === item.productId);
+        const prod = products.find((p: any) => p.id === item.productId || p.sku === item.productId || p.name === item.productId);
         if (prod) {
-          const unitPrice = prod.discountPriceMMK || prod.priceMMK;
-          const total = unitPrice * item.quantity;
+          const unitPrice = prod.discountPriceMMK || prod.priceMMK || 0;
+          const total = unitPrice * (item.quantity || 1);
           subtotalMMK += total;
           orderItems.push({
             productId: prod.id,
             productName: prod.name,
-            sku: prod.sku,
-            quantity: item.quantity,
+            sku: prod.sku || '',
+            quantity: item.quantity || 1,
             unitPriceMMK: unitPrice,
-            unitPriceUSD: prod.priceUSD,
+            unitPriceUSD: prod.priceUSD || Math.round(unitPrice / 2100),
             totalMMK: total,
           });
         }
       }
 
-      const deliveryFeeMMK = deliveryCity.toLowerCase() === 'yangon' || deliveryCity.toLowerCase() === 'mandalay' ? 3000 : 5000;
+      const deliveryFeeMMK = deliveryCity && (deliveryCity.toLowerCase() === 'yangon' || deliveryCity.toLowerCase() === 'mandalay') ? 3000 : 5000;
       const totalMMK = Math.max(0, subtotalMMK + deliveryFeeMMK - discountMMK);
-      const totalUSD = Math.round(totalMMK / 1900); // approx conversion for UI display
+      const totalUSD = Math.round(totalMMK / 2100);
 
       return {
         subtotalMMK,
@@ -264,23 +319,22 @@ export async function executeAITool(toolName: string, args: any): Promise<any> {
     case 'create_draft_order': {
       const { customerId, customerName, customerPhone, items, deliveryAddress, paymentMethod } = args;
 
-      // Calculate totals using application code
       let subtotalMMK = 0;
       const orderItems = [];
 
-      for (const item of items) {
-        const prod = state.products.find((p) => p.id === item.productId);
+      for (const item of (items || [])) {
+        const prod = products.find((p: any) => p.id === item.productId || p.sku === item.productId || p.name === item.productId);
         if (prod) {
-          const unitPrice = prod.discountPriceMMK || prod.priceMMK;
-          const lineTotal = unitPrice * item.quantity;
+          const unitPrice = prod.discountPriceMMK || prod.priceMMK || 0;
+          const lineTotal = unitPrice * (item.quantity || 1);
           subtotalMMK += lineTotal;
           orderItems.push({
             productId: prod.id,
             productName: prod.name,
-            sku: prod.sku,
-            quantity: item.quantity,
+            sku: prod.sku || '',
+            quantity: item.quantity || 1,
             unitPriceMMK: unitPrice,
-            unitPriceUSD: prod.priceUSD,
+            unitPriceUSD: prod.priceUSD || Math.round(unitPrice / 2100),
             totalMMK: lineTotal,
           });
         }
@@ -288,53 +342,77 @@ export async function executeAITool(toolName: string, args: any): Promise<any> {
 
       const deliveryFeeMMK = 3000;
       const totalMMK = subtotalMMK + deliveryFeeMMK;
-      const totalUSD = Math.round(totalMMK / 1900);
+      const totalUSD = Math.round(totalMMK / 2100);
 
-      const draftOrder = store.createDraftOrder({
-        customerId,
-        customerName,
-        customerPhone,
-        channel: 'web_chat',
+      const newOrder = {
+        id: `ord_${Math.floor(1000 + Math.random() * 9000)}`,
+        organizationId: targetOrgId,
+        customerId: customerId || 'cust_sim',
+        customerName: customerName || 'Valued Customer',
+        customerPhone: customerPhone || '09790000000',
+        channel: 'web_chat' as const,
         items: orderItems,
         subtotalMMK,
         discountMMK: 0,
         deliveryFeeMMK,
         totalMMK,
         totalUSD,
-        status: 'draft',
+        status: 'draft' as const,
         paymentMethod: (paymentMethod as any) || 'kpay',
-        paymentStatus: 'pending',
+        paymentStatus: 'pending' as const,
         deliveryAddress: deliveryAddress || 'Yangon, Myanmar',
         createdViaAI: true,
-      });
+        createdAt: new Date().toISOString(),
+      };
+
+      if (isMatchingStore) {
+        store.createDraftOrder(newOrder);
+      } else {
+        syncOrderToSupabase(newOrder);
+      }
 
       return {
         success: true,
-        orderId: draftOrder.id,
-        order: draftOrder,
-        message: `Draft order ${draftOrder.id} successfully created. Pending owner confirmation.`,
+        orderId: newOrder.id,
+        order: newOrder,
+        message: `Draft order #${newOrder.id} created for ${customerName} in ${context?.orgName || 'Store'}. Total: ${totalMMK.toLocaleString()} MMK`,
       };
     }
 
     case 'request_approval': {
-      const req = store.createApprovalRequest({
+      const approvalData = {
+        id: `appr_${Date.now()}`,
+        organizationId: targetOrgId,
         type: args.type || 'sensitive_ai_action',
         title: args.title,
         description: args.description,
-        requestedBy: 'ai',
+        requestedBy: 'ai' as const,
         requesterName: 'AI Sales Agent',
-        riskLevel: 'medium',
+        riskLevel: 'medium' as const,
         payload: args.payload || {},
-      });
-      return { success: true, approvalId: req.id, message: `Approval request created for owner review.` };
+        status: 'pending' as const,
+        createdAt: new Date().toISOString(),
+      };
+
+      if (isMatchingStore) {
+        store.createApprovalRequest(approvalData);
+      } else {
+        syncApprovalToSupabase(approvalData);
+      }
+      return { success: true, approvalId: approvalData.id, message: `Approval request created for owner review.` };
     }
 
     case 'search_business_knowledge': {
       const q = (args.query || '').toLowerCase();
-      const matches = state.knowledgeDocs.filter(
-        (k) => k.title.toLowerCase().includes(q) || k.content.toLowerCase().includes(q) || k.category.toLowerCase().includes(q)
+      const matches = knowledgeDocs.filter(
+        (k: any) =>
+          (k.title && k.title.toLowerCase().includes(q)) ||
+          (k.content && k.content.toLowerCase().includes(q)) ||
+          (k.category && k.category.toLowerCase().includes(q))
       );
-      store.logAction('AI Agent', 'search_business_knowledge', `Searched knowledge base for "${q}" -> ${matches.length} docs`);
+      if (isMatchingStore) {
+        store.logAction('AI Agent', 'search_business_knowledge', `Searched knowledge base for "${q}" -> ${matches.length} docs`);
+      }
       return { matches };
     }
 
@@ -346,7 +424,9 @@ export async function executeAITool(toolName: string, args: any): Promise<any> {
 export async function runAIAgentPipeline(
   conv: any,
   products: any[],
-  currentOrg: any
+  currentOrg: any,
+  customers?: any[],
+  knowledgeDocs?: any[]
 ): Promise<{ replyText: string; executedTools?: any[]; draftOrder?: any }> {
   try {
     const res = await fetch('/api/ai/agent', {
@@ -355,11 +435,34 @@ export async function runAIAgentPipeline(
       body: JSON.stringify({
         messages: conv.messages || [],
         customerId: conv.customerId,
+        customerName: conv.customerName,
+        customerPhone: conv.customerPhone,
         conversationId: conv.id,
         channel: conv.channel || 'telegram',
         orgId: currentOrg?.id,
+        orgName: currentOrg?.name,
+        brandVoice: currentOrg?.toneOfVoice,
+        products: (products || []).map((p: any) => ({
+          id: p.id,
+          name: p.name,
+          category: p.category,
+          priceMMK: p.priceMMK,
+          priceUSD: p.priceUSD,
+          stockQuantity: p.stockQuantity,
+          sku: p.sku,
+          description: p.description,
+        })),
+        customers: (customers || []).map((c: any) => ({
+          id: c.id,
+          name: c.name,
+          phone: c.phone,
+          tags: c.tags,
+          buyingIntentScore: c.buyingIntentScore,
+        })),
+        knowledgeDocs: knowledgeDocs || [],
       }),
     });
+
     const data = await res.json();
     if (data.text) {
       return {
@@ -372,12 +475,19 @@ export async function runAIAgentPipeline(
     console.error('runAIAgentPipeline error:', err);
   }
 
-  // Safe fallback response when AI service is unavailable
-  const replyText = `Our AI sales assistant is temporarily unavailable. A team member will assist you shortly, or feel free to leave your contact number!`;
+  // Fallback when offline using real product data from this specific store
+  const orgTitle = currentOrg?.name || 'our store';
+  const availableProds = (products || [])
+    .slice(0, 3)
+    .map((p: any) => `${p.name} (${(p.priceMMK || 0).toLocaleString()} MMK, Stock: ${p.stockQuantity ?? 0})`)
+    .join(', ');
+
+  const replyText = availableProds
+    ? `Welcome to ${orgTitle}! We have in-stock items available including: ${availableProds}. Please let us know your address and preferred payment (KPay, WavePay, or Cash on Delivery) to place an order!`
+    : `Welcome to ${orgTitle}! How can we assist you with our products and services today?`;
 
   return {
     replyText,
     executedTools: [],
   };
 }
-

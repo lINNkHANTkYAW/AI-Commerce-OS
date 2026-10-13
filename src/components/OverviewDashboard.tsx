@@ -9,12 +9,7 @@ import {
   ArrowUpRight,
   AlertTriangle,
   CheckCircle2,
-  X,
-  Play,
-  Lightbulb,
   Clock,
-  Zap,
-  Tag
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -24,14 +19,11 @@ import {
   YAxis,
   Tooltip,
   CartesianGrid,
-  BarChart,
-  Bar
 } from 'recharts';
 import { useAppStore } from '../services/store';
 
 interface OverviewDashboardProps {
   onNavigateTab: (tab: any) => void;
-  onRunDemoScenario: () => void;
 }
 
 const REVENUE_DATA = [
@@ -46,9 +38,8 @@ const REVENUE_DATA = [
 
 export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
   onNavigateTab,
-  onRunDemoScenario,
 }) => {
-  const { state, dismissRecommendation, handleApproval } = useAppStore();
+  const { state, handleApproval } = useAppStore();
 
   const isMM = state.language === 'my';
 
@@ -61,7 +52,6 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
   const avgOrderValue = completedOrders.length > 0 ? Math.round(totalRevenueMMK / completedOrders.length) : 0;
   const activeConversations = state.conversations.filter((c) => c.status === 'active').length;
   const lowStockProducts = state.products.filter((p) => p.stockQuantity <= p.lowStockThreshold);
-  const activeRecommendations = state.recommendations.filter((r) => !r.dismissed);
   const pendingApprovals = state.approvals.filter((a) => a.status === 'pending');
 
   // Compute dynamic weekly revenue trend from store orders
@@ -86,32 +76,6 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
 
   return (
     <div className="p-6 space-y-6 max-w-7xl mx-auto">
-      {/* Top Banner: Closed-loop Back-to-School Demo Action Trigger */}
-      <div className="neu-flat rounded-2xl p-6 text-[#222222] border border-[#C5A880]/30 shadow-sm relative overflow-hidden">
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full neu-pill text-[#A98C63] text-xs font-bold mb-1">
-              <Sparkles className="w-3.5 h-3.5 text-[#C5A880]" />
-              <span>Closed-Loop AI Commerce Engine</span>
-            </div>
-            <h2 className="text-xl font-bold tracking-tight text-[#222222]">
-              {isMM ? `${state.currentOrg.name} - အက်ရှင်ယူပေးသော AI စနစ်` : `${state.currentOrg.name} — Action-Taking AI Commerce OS`}
-            </h2>
-            <p className="text-xs text-slate-600 max-w-2xl leading-relaxed">
-              Campaign Planning → Content Creation → Publishing → Inquiry → AI Product Recommendation → Draft Order → CRM Update → Sales Tracking.
-            </p>
-          </div>
-
-          <button
-            onClick={onRunDemoScenario}
-            className="shrink-0 flex items-center justify-center gap-2 neu-gold text-white font-bold px-5 py-3 rounded-xl transition-all text-xs active:scale-95"
-          >
-            <Play className="w-4 h-4 fill-white text-white" />
-            <span>{isMM ? 'ကမ်ပိန်း နှင့် အမှာစာ စမ်းသပ်ပါ' : 'Run Back-to-School Closed-Loop Demo'}</span>
-          </button>
-        </div>
-      </div>
-
       {/* Metric Cards Row */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Metric 1: Total Revenue */}
@@ -193,65 +157,6 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
           <p className="text-[11px] text-amber-700 font-semibold truncate">
             {lowStockProducts.length > 0 ? `Warning: ${lowStockProducts[0].name}` : 'Stock levels optimal'}
           </p>
-        </div>
-      </div>
-
-      {/* AI Actionable Business Recommendations Section */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="w-7 h-7 rounded-lg neu-gold text-white flex items-center justify-center font-bold">
-              <Lightbulb className="w-4 h-4 text-white" />
-            </div>
-            <h3 className="font-bold text-[#222222] text-sm">
-              {isMM ? 'AI စီးပွားရေး အကြံပြုချက်များ' : 'AI Actionable Business Recommendations'}
-            </h3>
-            <span className="neu-pill text-[#A98C63] text-[10px] font-bold px-2.5 py-0.5 rounded-full">
-              {activeRecommendations.length} active
-            </span>
-          </div>
-          <span className="text-xs text-slate-500">Derived from real store metrics & customer inquiries</span>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {activeRecommendations.map((rec) => (
-            <div
-              key={rec.id}
-              className="neu-flat rounded-2xl p-5 hover:border-[#C5A880]/40 transition flex flex-col justify-between space-y-3"
-            >
-              <div className="space-y-2">
-                <div className="flex items-start justify-between gap-2">
-                  <span className="text-xs font-bold text-[#222222] leading-snug">{rec.title}</span>
-                  <button
-                    onClick={() => dismissRecommendation(rec.id)}
-                    className="text-slate-400 hover:text-[#222222] p-1 rounded-lg neu-button"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-                <p className="text-xs text-slate-600 leading-normal">{rec.summary}</p>
-                <div className="neu-inset p-2.5 rounded-xl text-[11px] text-slate-700 font-mono">
-                  📊 {rec.supportingData}
-                </div>
-              </div>
-
-              <div className="pt-2 border-t border-[#EAE5DC] flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1 text-[10px] font-bold text-[#A98C63] neu-pill px-2.5 py-1 rounded-full">
-                  <Zap className="w-3 h-3 text-[#C5A880]" /> Confidence: {rec.confidenceScore}%
-                </div>
-                <button
-                  onClick={() => {
-                    if (rec.actionType === 'contact_high_intent') onNavigateTab('inbox');
-                    else if (rec.actionType === 'restock') onNavigateTab('products');
-                    else onNavigateTab('campaigns');
-                  }}
-                  className="neu-gold text-white text-xs font-bold px-3 py-1.5 rounded-xl transition"
-                >
-                  Review Action
-                </button>
-              </div>
-            </div>
-          ))}
         </div>
       </div>
 

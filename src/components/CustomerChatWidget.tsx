@@ -69,6 +69,16 @@ export const CustomerChatWidget: React.FC = () => {
           conversationId: session.conversationId,
           channel: 'web',
           orgId: state.currentOrg?.id,
+          orgName: state.currentOrg?.name,
+          products: state.products.map((p) => ({
+            id: p.id,
+            name: p.name,
+            category: p.category,
+            priceMMK: p.priceMMK,
+            stockQuantity: p.stockQuantity,
+            sku: p.sku,
+            description: p.description,
+          })),
         }),
       });
 

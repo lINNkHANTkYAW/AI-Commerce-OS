@@ -36,14 +36,12 @@ interface SidebarNavProps {
   activeTab: NavTab;
   setActiveTab: (tab: NavTab) => void;
   onOpenCopilot: () => void;
-  onRunDemoScenario: () => void;
 }
 
 export const SidebarNav: React.FC<SidebarNavProps> = ({
   activeTab,
   setActiveTab,
   onOpenCopilot,
-  onRunDemoScenario,
 }) => {
   const { state, setLanguage } = useAppStore();
 
@@ -77,26 +75,20 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
           </div>
           <div>
             <h1 className="font-bold text-[#222222] text-sm tracking-tight leading-none">AI Commerce OS</h1>
-            <span className="text-[10px] text-[#A98C63] font-semibold tracking-widest">SALE BRAIN • ASEAN</span>
+            <span className="text-[10px] text-[#A98C63] font-semibold tracking-widest">ENTERPRISE • ASEAN</span>
           </div>
         </div>
       </div>
 
-      {/* Organization Badge & Demo Scenario Trigger */}
-      <div className="p-3 my-2 mx-3 neu-inset rounded-xl text-xs space-y-2">
+      {/* Organization Badge */}
+      <div className="p-3 my-2 mx-3 neu-inset rounded-xl text-xs space-y-1">
         <div className="flex items-center justify-between text-slate-600">
           <span className="truncate font-semibold text-[#222222]">{state.currentOrg.name}</span>
           <span className="neu-pill text-[#A98C63] text-[10px] px-2 py-0.5 rounded font-mono font-bold">
             {state.user.role.toUpperCase()}
           </span>
         </div>
-        <button
-          onClick={onRunDemoScenario}
-          className="w-full flex items-center justify-center gap-1.5 neu-gold text-white font-semibold px-2.5 py-1.5 rounded-lg text-xs shadow-md transition-all active:scale-98"
-        >
-          <GraduationCap className="w-3.5 h-3.5 text-white" />
-          <span>{isMM ? 'Back-to-School Demo' : 'Run Demo Scenario'}</span>
-        </button>
+        <p className="text-[10px] text-slate-500 truncate">{state.currentOrg.industry || 'Multi-channel Retail'}</p>
       </div>
 
       {/* Navigation List */}
