@@ -25,6 +25,13 @@ export const DEMO_ORGANIZATION: Organization = {
   logoUrl: 'https://images.unsplash.com/photo-1531297484001-80022131f5a1?w=150&auto=format&fit=crop&q=80',
   brandColor: '#2563eb',
   toneOfVoice: 'Friendly, tech-savvy, professional, helpful, and localized for ASEAN & Myanmar students.',
+  settings: {
+    socialMedia: {
+      facebook: 'https://facebook.com/novatech.myanmar',
+      instagram: 'https://instagram.com/novatech_mm',
+      tiktok: 'https://tiktok.com/@novatech.myanmar',
+    },
+  },
   createdAt: new Date(Date.now() - 90 * 24 * 3600 * 1000).toISOString(),
 };
 

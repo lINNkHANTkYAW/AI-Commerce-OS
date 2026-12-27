@@ -1,3 +1,5 @@
+import type { SocialMediaSettings } from '../utils/socialMedia';
+
 export type OrganizationRole = 'owner' | 'manager' | 'marketing' | 'sales' | 'support';
 
 export interface Organization {
@@ -11,6 +13,17 @@ export interface Organization {
   logoUrl?: string;
   brandColor?: string;
   toneOfVoice?: string;
+  settings?: {
+    telegram?: {
+      botToken?: string;
+      botUsername?: string;
+      botName?: string;
+      connectedAt?: string;
+      webhookUrl?: string;
+    };
+    socialMedia?: SocialMediaSettings;
+    [key: string]: any;
+  };
   createdAt: string;
 }
 
@@ -100,6 +113,18 @@ export interface Message {
     draftOrderId?: string;
     intentLabel?: string;
     toolCalls?: Array<{ tool: string; args: any; result: any }>;
+    executedTools?: Array<{ tool: string; args: any; result: any }>;
+    aiGenerated?: boolean;
+    usedFallback?: boolean;
+    modelUsed?: string;
+    groundingStatus?: 'verified' | 'unverified_claims';
+    groundingWarnings?: string[];
+    verifiedData?: {
+      products?: Array<{ id: string; name: string; sku?: string; priceMMK: number; stockQuantity: number }>;
+      orders?: Array<{ id: string; status: string; totalMMK: number; paymentStatus?: string }>;
+      knowledgeCitations?: Array<{ id: string; category: string; title: string; score: number }>;
+      toolCalls?: Array<{ tool: string; args: any; result: any }>;
+    };
   };
   createdAt: string;
 }
@@ -182,6 +207,7 @@ export interface Campaign {
   content: {
     facebookCopy?: string;
     instagramCaption?: string;
+    telegramCopy?: string;
     videoScript?: string;
     emailCopy?: string;
     smsCopy?: string;
@@ -193,6 +219,7 @@ export interface Campaign {
     typographyGuide: string;
     ctaText: string;
     recommendedDimensions: string;
+    generatedPosterUrl?: string;
   };
   hashtags: string[];
   status: CampaignStatus;

@@ -1,6 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { MessageSquare, X, Send, Bot, Sparkles, CheckCircle2 } from 'lucide-react';
+import { MessageSquare, X, Send, Bot, Sparkles, CheckCircle2, ExternalLink } from 'lucide-react';
 import { useAppStore } from '../services/store';
+import {
+  SOCIAL_PLATFORMS,
+  SOCIAL_PLATFORM_META,
+  getSafeSocialHref,
+  SocialPlatform,
+} from '../utils/socialMedia';
 
 export const CustomerChatWidget: React.FC = () => {
   const { state, sendMessage } = useAppStore();
@@ -36,6 +42,11 @@ export const CustomerChatWidget: React.FC = () => {
   });
 
   const orgName = state.currentOrg?.name || 'NovaTech Store';
+  const connectedSocials = SOCIAL_PLATFORMS.map((platform) => ({
+    platform,
+    label: SOCIAL_PLATFORM_META[platform].label,
+    href: getSafeSocialHref(platform, state.currentOrg?.settings?.socialMedia?.[platform]),
+  })).filter((item): item is { platform: SocialPlatform; label: string; href: string } => Boolean(item.href));
 
   const [messages, setMessages] = useState<Array<{ sender: 'customer' | 'ai'; text: string; executedTools?: any[] }>>([
     {
@@ -174,16 +185,33 @@ export const CustomerChatWidget: React.FC = () => {
             )}
           </div>
 
-          {/* Quick Prompt Button */}
-          <div className="p-2 bg-[#FFFFFF] border-t border-[#EAE5DC] text-[11px] overflow-x-auto flex gap-1.5">
+          {/* Quick Prompt Button & Official Social Links */}
+          <div className="px-2.5 py-2 bg-[#FFFFFF] border-t border-[#EAE5DC] text-[11px] flex items-center justify-between gap-2 overflow-x-auto">
             <button
               onClick={() => {
                 setInputText('What are your best available products and current prices?');
               }}
               className="px-2 py-1 neu-button text-[#222222] rounded-md shrink-0 transition border border-[#EAE5DC]"
             >
-              🛍️ Check Available Products
+              🛍️ Check Products
             </button>
+            {connectedSocials.length > 0 && (
+              <div className="flex items-center gap-1.5 shrink-0">
+                {connectedSocials.map((s) => (
+                  <a
+                    key={s.platform}
+                    href={s.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-2 py-1 rounded-md bg-[#FAF8F5] border border-[#EAE5DC] text-[#A98C63] hover:text-[#222222] font-semibold inline-flex items-center gap-1 transition text-[10px]"
+                    title={`Follow ${orgName} on ${s.label}`}
+                  >
+                    <span>{s.label}</span>
+                    <ExternalLink className="w-2.5 h-2.5" />
+                  </a>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Widget Input Bar */}

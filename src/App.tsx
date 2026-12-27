@@ -15,6 +15,7 @@ import { ChannelSimulator } from './components/ChannelSimulator';
 import { AICopilotDrawer } from './components/AICopilotDrawer';
 import { OnboardingWizard } from './components/OnboardingWizard';
 import { CustomerChatWidget } from './components/CustomerChatWidget';
+import { KnowledgeBase } from './components/KnowledgeBase';
 import { AuthModal } from './components/AuthModal';
 import { useAppStore } from './services/store';
 import { ShieldAlert, ArrowLeft, LogIn } from 'lucide-react';
@@ -96,9 +97,10 @@ export default function App() {
               {activeTab === 'campaigns' && <CampaignAutopilot onNavigateTab={(tab) => handleSelectTab(tab as NavTab)} />}
               {activeTab === 'calendar' && <ContentCalendar />}
               {activeTab === 'approvals' && <ApprovalCenter />}
+              {activeTab === 'knowledge' && <KnowledgeBase />}
               {activeTab === 'analytics' && <AnalyticsDashboard />}
               {activeTab === 'simulator' && <ChannelSimulator />}
-              {activeTab === 'settings' && <SettingsPanel />}
+              {activeTab === 'settings' && <SettingsPanel onNavigateTab={(tab) => handleSelectTab(tab as NavTab)} />}
             </>
           )}
         </main>

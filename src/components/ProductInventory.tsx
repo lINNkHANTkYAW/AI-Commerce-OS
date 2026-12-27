@@ -14,16 +14,22 @@ import {
   Upload,
   Image as ImageIcon,
   X,
-  Link as LinkIcon
+  Link as LinkIcon,
+  Trash2,
+  RefreshCw
 } from 'lucide-react';
 import { useAppStore } from '../services/store';
 import { Product } from '../types';
 
 export const ProductInventory: React.FC = () => {
-  const { state, addProduct, updateProduct, adjustInventory } = useAppStore();
+  const { state, addProduct, updateProduct, deleteProduct, adjustInventory, refreshOrgDataFromSupabase } = useAppStore();
   const [searchTerm, setSearchTerm] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [showAddModal, setShowAddModal] = useState(false);
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [showStockModal, setShowStockModal] = useState<string | null>(null);
   const [adjustAmount, setAdjustAmount] = useState(10);
   const [adjustReason, setAdjustReason] = useState('restock');
@@ -67,30 +73,13 @@ export const ProductInventory: React.FC = () => {
     reader.readAsDataURL(file);
   };
 
-  const handleCreateProduct = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newProdName.trim()) return;
+  const showNotice = (text: string, type: 'success' | 'error' = 'success') => {
+    setNotice({ type, text });
+    setTimeout(() => setNotice(null), 3500);
+  };
 
-    const price = parseInt(newProdPrice) || 0;
-    const cat = newProdCategory.trim() || 'General';
-    const sku = newProdSku.trim() || `SKU-${Date.now().toString().slice(-6)}`;
-
-    addProduct({
-      sku,
-      name: newProdName.trim(),
-      category: cat,
-      description: newProdDesc.trim() || '',
-      priceMMK: price,
-      priceUSD: Math.round(price / 1900),
-      stockQuantity: parseInt(newProdStock) || 0,
-      lowStockThreshold: 5,
-      reservedQuantity: 0,
-      imageUrl: newProdImageUrl.trim() || '',
-      tags: [cat.toLowerCase()],
-      isActive: true,
-    });
-
-    setShowAddModal(false);
+  const resetForm = () => {
+    setEditingProduct(null);
     setNewProdName('');
     setNewProdSku('');
     setNewProdCategory('');
@@ -100,9 +89,88 @@ export const ProductInventory: React.FC = () => {
     setNewProdDesc('');
   };
 
+  const openAddModal = () => {
+    resetForm();
+    setShowAddModal(true);
+  };
+
+  const openEditModal = (prod: Product) => {
+    setEditingProduct(prod);
+    setNewProdName(prod.name);
+    setNewProdSku(prod.sku || '');
+    setNewProdCategory(prod.category || 'General');
+    setNewProdPrice(String(prod.priceMMK || 0));
+    setNewProdStock(String(prod.stockQuantity ?? 0));
+    setNewProdImageUrl(prod.imageUrl || '');
+    setNewProdDesc(prod.description || '');
+    setShowAddModal(true);
+  };
+
+  const handleCreateProduct = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newProdName.trim()) return;
+
+    const price = parseInt(newProdPrice) || 0;
+    const cat = newProdCategory.trim() || 'General';
+    const sku = newProdSku.trim() || `SKU-${Date.now().toString().slice(-6)}`;
+    const stock = parseInt(newProdStock) || 0;
+
+    if (editingProduct) {
+      updateProduct(editingProduct.id, {
+        sku,
+        name: newProdName.trim(),
+        category: cat,
+        description: newProdDesc.trim() || '',
+        priceMMK: price,
+        priceUSD: Math.round(price / 2100),
+        stockQuantity: stock,
+        imageUrl: newProdImageUrl.trim() || '',
+      });
+      showNotice(isMM ? `"${newProdName.trim()}" ကို ပြင်ဆင်ပြီးပါပြီ။` : `Updated "${newProdName.trim()}" and synced to database.`);
+    } else {
+      addProduct({
+        sku,
+        name: newProdName.trim(),
+        category: cat,
+        description: newProdDesc.trim() || '',
+        priceMMK: price,
+        priceUSD: Math.round(price / 2100),
+        stockQuantity: stock,
+        lowStockThreshold: 5,
+        reservedQuantity: 0,
+        imageUrl: newProdImageUrl.trim() || '',
+        tags: [cat.toLowerCase()],
+        isActive: true,
+      });
+      showNotice(isMM ? `"${newProdName.trim()}" ကို ထည့်သွင်းပြီးပါပြီ။` : `Added "${newProdName.trim()}" and synced to database.`);
+    }
+
+    setShowAddModal(false);
+    resetForm();
+  };
+
+  const handleDeleteProduct = (prod: Product) => {
+    deleteProduct(prod.id);
+    setConfirmDeleteId(null);
+    showNotice(isMM ? `"${prod.name}" ကို ဖျက်လိုက်ပါပြီ။` : `Deleted "${prod.name}" from store catalog.`);
+  };
+
+  const handleSync = async () => {
+    setSyncing(true);
+    const res = await refreshOrgDataFromSupabase();
+    setSyncing(false);
+    showNotice(
+      res.ok
+        ? isMM ? 'Supabase မှ ကုန်ပစ္စည်းများ Sync လုပ်ပြီးပါပြီ။' : 'Synced latest catalog from Supabase.'
+        : isMM ? 'Sync မအောင်မြင်ပါ။' : 'Could not reach database. Showing local copy.',
+      res.ok ? 'success' : 'error'
+    );
+  };
+
   const handleApplyStockAdjustment = (productId: string) => {
     adjustInventory(productId, adjustAmount, adjustReason);
     setShowStockModal(null);
+    showNotice(isMM ? 'လက်ကျန်စာရင်း ပြင်ဆင်ပြီးပါပြီ။' : 'Stock level updated and synced.');
   };
 
   return (
@@ -114,14 +182,39 @@ export const ProductInventory: React.FC = () => {
           <p className="text-xs text-slate-500">Manage catalogue, pricing in MMK/USD, stock levels, and store inventory</p>
         </div>
 
-        <button
-          onClick={() => setShowAddModal(true)}
-          className="flex items-center justify-center gap-1.5 neu-gold text-white font-semibold px-4 py-2 rounded-xl text-xs shadow-md transition shrink-0 hover:opacity-95"
-        >
-          <Plus className="w-4 h-4 text-white" />
-          <span>{isMM ? 'ကုန်ပစ္စည်း အသစ်ထည့်မည်' : 'Add New Product'}</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={handleSync}
+            disabled={syncing}
+            className="neu-button px-3 py-2 rounded-xl text-xs font-semibold text-[#222222] flex items-center gap-1.5 disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 text-[#A98C63] ${syncing ? 'animate-spin' : ''}`} />
+            <span>{isMM ? 'Sync လုပ်မည်' : 'Sync'}</span>
+          </button>
+
+          <button
+            onClick={openAddModal}
+            className="flex items-center justify-center gap-1.5 neu-gold text-white font-semibold px-4 py-2 rounded-xl text-xs shadow-md transition hover:opacity-95"
+          >
+            <Plus className="w-4 h-4 text-white" />
+            <span>{isMM ? 'ကုန်ပစ္စည်း အသစ်ထည့်မည်' : 'Add New Product'}</span>
+          </button>
+        </div>
       </div>
+
+      {notice && (
+        <div
+          className={`p-3 rounded-xl text-xs font-semibold flex items-center gap-2 border ${
+            notice.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-rose-50 border-rose-200 text-rose-800'
+          }`}
+        >
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{notice.text}</span>
+        </div>
+      )}
 
       {/* AI Inventory Intelligence Alert Banner */}
       {lowStockItems.length > 0 && (
@@ -244,11 +337,47 @@ export const ProductInventory: React.FC = () => {
 
                   <div className="flex items-center gap-2">
                     <button
+                      type="button"
                       onClick={() => setShowStockModal(prod.id)}
                       className="flex-1 neu-button text-[#222222] font-semibold py-1.5 rounded-lg text-xs transition"
                     >
-                      Adjust Stock
+                      {isMM ? 'လက်ကျန်ပြင်' : 'Adjust Stock'}
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(prod)}
+                      className="neu-button px-2.5 py-1.5 rounded-lg text-[#222222] hover:text-[#A98C63] transition"
+                      title={isMM ? 'ပြင်မည်' : 'Edit Product'}
+                    >
+                      <Edit className="w-3.5 h-3.5" />
+                    </button>
+                    {confirmDeleteId === prod.id ? (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="neu-button px-2 py-1.5 rounded-lg text-[10px] font-medium text-slate-600"
+                        >
+                          {isMM ? 'မလုပ်' : 'No'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteProduct(prod)}
+                          className="bg-rose-600 hover:bg-rose-700 text-white px-2 py-1.5 rounded-lg text-[10px] font-bold"
+                        >
+                          {isMM ? 'ဖျက်' : 'Yes'}
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(prod.id)}
+                        className="neu-button px-2.5 py-1.5 rounded-lg text-slate-400 hover:text-rose-600 transition"
+                        title={isMM ? 'ဖျက်မည်' : 'Delete Product'}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -262,9 +391,15 @@ export const ProductInventory: React.FC = () => {
         <div className="fixed inset-0 bg-black/40 backdrop-blur-xs z-50 flex items-center justify-center p-4">
           <div className="bg-[#FFFFFF] border border-[#EAE5DC] rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-2 border-b border-[#EAE5DC]">
-              <h3 className="font-bold text-[#222222] text-base">Add New Product</h3>
+              <h3 className="font-bold text-[#222222] text-base">
+                {editingProduct ? (isMM ? 'ကုန်ပစ္စည်း ပြင်ဆင်မည်' : 'Edit Product') : isMM ? 'ကုန်ပစ္စည်း အသစ်ထည့်မည်' : 'Add New Product'}
+              </h3>
               <button
-                onClick={() => setShowAddModal(false)}
+                type="button"
+                onClick={() => {
+                  setShowAddModal(false);
+                  resetForm();
+                }}
                 className="text-slate-400 hover:text-slate-600 p-1"
               >
                 <X className="w-4 h-4" />
@@ -444,13 +579,16 @@ export const ProductInventory: React.FC = () => {
               <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#EAE5DC]">
                 <button
                   type="button"
-                  onClick={() => setShowAddModal(false)}
+                  onClick={() => {
+                    setShowAddModal(false);
+                    resetForm();
+                  }}
                   className="px-4 py-2 rounded-lg neu-button text-[#222222] font-medium"
                 >
                   Cancel
                 </button>
                 <button type="submit" className="px-4 py-2 rounded-lg neu-gold text-white font-semibold shadow">
-                  Save Product to Store
+                  {editingProduct ? 'Save Changes' : 'Save Product to Store'}
                 </button>
               </div>
             </form>

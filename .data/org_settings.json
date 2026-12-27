@@ -1,0 +1,30 @@
+{
+  "a0000000-0000-0000-0000-000000000001": {
+    "socialMedia": {
+      "facebook": "https://facebook.com/novatechmyanmar",
+      "instagram": "https://www.instagram.com/novatech.mm",
+      "tiktok": "https://www.tiktok.com/@novatechmyanmar",
+      "updatedAt": "2026-12-26T15:55:24.172Z",
+      "verification": {
+        "facebook": {
+          "status": "verified",
+          "httpStatus": 200,
+          "message": "Facebook page is live and reachable.",
+          "checkedAt": "2026-12-26T15:55:23.669Z"
+        },
+        "instagram": {
+          "status": "format_valid",
+          "httpStatus": 302,
+          "message": "Valid Instagram link (platform requires sign-in to preview).",
+          "checkedAt": "2026-12-26T15:55:23.671Z"
+        },
+        "tiktok": {
+          "status": "verified",
+          "httpStatus": 200,
+          "message": "TikTok page is live and reachable.",
+          "checkedAt": "2026-12-26T15:55:23.671Z"
+        }
+      }
+    }
+  }
+}

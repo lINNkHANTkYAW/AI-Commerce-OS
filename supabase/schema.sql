@@ -250,6 +250,125 @@ CREATE TABLE IF NOT EXISTS public.knowledge_docs (
 );
 
 -- ====================================================================
+-- IDEMPOTENT MIGRATIONS FOR EXISTING DATABASES
+-- (CREATE TABLE IF NOT EXISTS does not add columns to older tables)
+-- ====================================================================
+
+-- Ensure organizations has all required columns (including settings JSONB)
+ALTER TABLE public.organizations ADD COLUMN IF NOT EXISTS slug TEXT;
+ALTER TABLE public.organizations ADD COLUMN IF NOT EXISTS country TEXT DEFAULT 'Myanmar';
+ALTER TABLE public.organizations ADD COLUMN IF NOT EXISTS currency TEXT DEFAULT 'MMK';
+ALTER TABLE public.organizations ADD COLUMN IF NOT EXISTS tone_of_voice TEXT DEFAULT 'Friendly, professional, tech-savvy';
+ALTER TABLE public.organizations ADD COLUMN IF NOT EXISTS settings JSONB DEFAULT '{}'::jsonb;
+ALTER TABLE public.organizations ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
+
+-- Ensure messages has org_id and metadata columns required by RLS & app queries
+ALTER TABLE public.messages ADD COLUMN IF NOT EXISTS org_id UUID REFERENCES public.organizations(id) ON DELETE CASCADE;
+ALTER TABLE public.messages ADD COLUMN IF NOT EXISTS sender_name TEXT;
+ALTER TABLE public.messages ADD COLUMN IF NOT EXISTS channel TEXT DEFAULT 'web_chat';
+ALTER TABLE public.messages ADD COLUMN IF NOT EXISTS metadata JSONB DEFAULT '{}'::jsonb;
+ALTER TABLE public.messages ADD COLUMN IF NOT EXISTS timestamp TIMESTAMPTZ DEFAULT NOW();
+
+-- Ensure conversations has all columns required by Unified Inbox & AI Agent
+ALTER TABLE public.conversations ADD COLUMN IF NOT EXISTS channel TEXT DEFAULT 'telegram';
+ALTER TABLE public.conversations ADD COLUMN IF NOT EXISTS customer_id TEXT;
+ALTER TABLE public.conversations ADD COLUMN IF NOT EXISTS customer_name TEXT;
+ALTER TABLE public.conversations ADD COLUMN IF NOT EXISTS unread BOOLEAN DEFAULT false;
+ALTER TABLE public.conversations ADD COLUMN IF NOT EXISTS priority TEXT DEFAULT 'medium';
+ALTER TABLE public.conversations ADD COLUMN IF NOT EXISTS lead_temperature TEXT DEFAULT 'warm';
+ALTER TABLE public.conversations ADD COLUMN IF NOT EXISTS ai_confidence_score INT DEFAULT 85;
+ALTER TABLE public.conversations ADD COLUMN IF NOT EXISTS human_handoff_required BOOLEAN DEFAULT false;
+ALTER TABLE public.conversations ADD COLUMN IF NOT EXISTS status TEXT DEFAULT 'active';
+ALTER TABLE public.conversations ADD COLUMN IF NOT EXISTS assigned_to_role TEXT DEFAULT 'sales';
+ALTER TABLE public.conversations ADD COLUMN IF NOT EXISTS last_message TEXT;
+ALTER TABLE public.conversations ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
+
+-- Ensure products has all columns required by inventory & AI tool calling
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS sku TEXT;
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS category TEXT DEFAULT 'General';
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS description TEXT;
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS price_mmk NUMERIC DEFAULT 0;
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS price_usd NUMERIC DEFAULT 0;
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS discount_price_mmk NUMERIC;
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS discount_price_usd NUMERIC;
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS stock_quantity INT DEFAULT 0;
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS reserved_quantity INT DEFAULT 0;
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS low_stock_threshold INT DEFAULT 3;
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS image_url TEXT;
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS tags JSONB DEFAULT '[]'::jsonb;
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS is_active BOOLEAN DEFAULT true;
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
+
+-- Ensure orders has all columns required by order pipeline
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS customer_id TEXT;
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS items JSONB DEFAULT '[]'::jsonb;
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS subtotal_mmk NUMERIC DEFAULT 0;
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS discount_mmk NUMERIC DEFAULT 0;
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS delivery_fee_mmk NUMERIC DEFAULT 0;
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS total_usd NUMERIC DEFAULT 0;
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS payment_status TEXT DEFAULT 'pending';
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS notes TEXT;
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS source_campaign_id TEXT;
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS source_conversation_id TEXT;
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS created_via_ai BOOLEAN DEFAULT true;
+
+-- Ensure approvals has all columns required by Approval Center
+ALTER TABLE public.approvals ADD COLUMN IF NOT EXISTS type TEXT DEFAULT 'apply_discount';
+ALTER TABLE public.approvals ADD COLUMN IF NOT EXISTS requested_by TEXT DEFAULT 'ai';
+ALTER TABLE public.approvals ADD COLUMN IF NOT EXISTS requester_name TEXT DEFAULT 'AI Assistant';
+ALTER TABLE public.approvals ADD COLUMN IF NOT EXISTS payload JSONB DEFAULT '{}'::jsonb;
+ALTER TABLE public.approvals ADD COLUMN IF NOT EXISTS reviewed_by TEXT;
+ALTER TABLE public.approvals ADD COLUMN IF NOT EXISTS decision_notes TEXT;
+ALTER TABLE public.approvals ADD COLUMN IF NOT EXISTS decided_at TIMESTAMPTZ;
+
+-- Defensively ensure org_id exists on all tenant tables
+DO $$
+DECLARE
+    tbl TEXT;
+BEGIN
+    FOREACH tbl IN ARRAY ARRAY[
+        'organization_members',
+        'products',
+        'customers',
+        'conversations',
+        'messages',
+        'orders',
+        'campaigns',
+        'scheduled_posts',
+        'approvals',
+        'ai_actions',
+        'ai_recommendations',
+        'audit_logs',
+        'knowledge_docs'
+    ] LOOP
+        EXECUTE format(
+            'ALTER TABLE public.%I ADD COLUMN IF NOT EXISTS org_id UUID REFERENCES public.organizations(id) ON DELETE CASCADE',
+            tbl
+        );
+        -- If an older UUID organization_id column exists, backfill org_id safely
+        IF EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = 'public'
+              AND table_name = tbl
+              AND column_name = 'organization_id'
+              AND data_type = 'uuid'
+        ) THEN
+            EXECUTE format(
+                'UPDATE public.%I SET org_id = organization_id WHERE org_id IS NULL AND organization_id IS NOT NULL',
+                tbl
+            );
+        END IF;
+    END LOOP;
+END $$;
+
+-- Backfill messages.org_id from parent conversations when missing
+UPDATE public.messages m
+SET org_id = c.org_id
+FROM public.conversations c
+WHERE m.conversation_id::text = c.id::text
+  AND m.org_id IS NULL;
+
+-- ====================================================================
 -- ROW LEVEL SECURITY (RLS) POLICIES FOR TRUE TENANT ISOLATION
 -- ====================================================================
 
@@ -568,3 +687,6 @@ ON CONFLICT (id) DO UPDATE SET
     country = EXCLUDED.country,
     currency = EXCLUDED.currency,
     tone_of_voice = EXCLUDED.tone_of_voice;
+
+-- Refresh PostgREST API schema cache so new tables and columns are visible immediately
+NOTIFY pgrst, 'reload schema';

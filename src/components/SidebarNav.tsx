@@ -14,7 +14,8 @@ import {
   Store,
   Globe,
   ShieldAlert,
-  GraduationCap
+  GraduationCap,
+  BookOpen
 } from 'lucide-react';
 import { useAppStore } from '../services/store';
 
@@ -28,6 +29,7 @@ export type NavTab =
   | 'calendar'
   | 'analytics'
   | 'approvals'
+  | 'knowledge'
   | 'settings'
   | 'onboarding'
   | 'simulator';
@@ -61,6 +63,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
     { id: 'calendar', label: isMM ? 'လူမှုကွန်ရက် ဇယား' : 'Content Calendar', icon: CalendarDays },
     { id: 'analytics', label: isMM ? 'သုံးသပ်ချက်များ' : 'Analytics & Impact', icon: BarChart3 },
     { id: 'approvals', label: isMM ? 'ခွင့်ပြုချက် စင်တာ' : 'Approval Center', icon: CheckCircle2, badge: pendingApprovals, badgeColor: 'bg-rose-500' },
+    { id: 'knowledge', label: isMM ? 'AI ဗဟုသုတဘဏ်' : 'Knowledge Base', icon: BookOpen, badge: state.knowledgeDocs.length > 0 ? state.knowledgeDocs.length : undefined },
     { id: 'simulator', label: isMM ? 'စမ်းသပ်မှု စင်တာ' : 'Channel Simulator', icon: Bot },
     { id: 'settings', label: isMM ? 'ပြင်ဆင်ချက်များ' : 'Settings', icon: Settings },
   ];

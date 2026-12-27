@@ -7,6 +7,7 @@ import {
   syncCustomerToSupabase,
   DEFAULT_DEMO_ORG_UUID
 } from './supabase';
+import { retrieveRelevantKnowledge, retrieveRelevantProducts } from './rag';
 
 export const AI_TOOL_DECLARATIONS: FunctionDeclaration[] = [
   {
@@ -148,7 +149,7 @@ export const AI_TOOL_DECLARATIONS: FunctionDeclaration[] = [
   },
   {
     name: 'search_business_knowledge',
-    description: 'Search business policies, FAQs, payment methods, delivery times, and warranty terms.',
+    description: 'Search business policies, FAQs, payment methods, delivery times, and warranty terms using ranked RAG retrieval.',
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -157,51 +158,83 @@ export const AI_TOOL_DECLARATIONS: FunctionDeclaration[] = [
       required: ['query'],
     },
   },
+  {
+    name: 'get_order_status',
+    description: 'Look up verified real-time order status, items, payment status, and total by order ID, customer phone, or customer ID.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        orderId: { type: Type.STRING, description: 'Exact order ID like ord_1234' },
+        customerPhone: { type: Type.STRING, description: 'Customer phone number to list recent orders' },
+        customerId: { type: Type.STRING, description: 'Customer ID to list recent orders' },
+      },
+    },
+  },
 ];
 
 export async function executeAITool(
   toolName: string,
   args: any,
-  context?: { products?: any[]; customers?: any[]; knowledgeDocs?: any[]; orgId?: string; orgName?: string }
+  context?: {
+    products?: any[];
+    customers?: any[];
+    orders?: any[];
+    knowledgeDocs?: any[];
+    orgId?: string;
+    orgName?: string;
+    serverSide?: boolean;
+  }
 ): Promise<any> {
-  const state = store.getState();
-  const targetOrgId = context?.orgId || state.currentOrg?.id || DEFAULT_DEMO_ORG_UUID;
-  const isMatchingStore = state.currentOrg?.id === targetOrgId;
+  const isServer = Boolean(context?.serverSide);
+  const state = isServer ? null : store.getState();
+  const targetOrgId = context?.orgId || state?.currentOrg?.id || DEFAULT_DEMO_ORG_UUID;
+  const isMatchingStore = !isServer && state?.currentOrg?.id === targetOrgId;
 
-  // Strict tenant isolation: Use ONLY products provided in context for this org,
-  // or if matching current store, use store products. NEVER fallback to another store's products!
-  const products = (context?.products && context.products.length > 0)
-    ? context.products
-    : (isMatchingStore ? state.products : []);
+  // Strict tenant isolation: Use ONLY records provided in context for this org,
+  // or if matching active browser store, use store state. NEVER fallback across stores!
+  const products = Array.isArray(context?.products)
+    ? context!.products
+    : (isMatchingStore && state ? state.products : []);
 
-  const customers = (context?.customers && context.customers.length > 0)
-    ? context.customers
-    : (isMatchingStore ? state.customers : []);
+  const customers = Array.isArray(context?.customers)
+    ? context!.customers
+    : (isMatchingStore && state ? state.customers : []);
 
-  const knowledgeDocs = (context?.knowledgeDocs && context.knowledgeDocs.length > 0)
-    ? context.knowledgeDocs
-    : (isMatchingStore ? state.knowledgeDocs : []);
+  const orders = Array.isArray(context?.orders)
+    ? context!.orders
+    : (isMatchingStore && state ? state.orders : []);
+
+  const knowledgeDocs = Array.isArray(context?.knowledgeDocs)
+    ? context!.knowledgeDocs
+    : (isMatchingStore && state ? state.knowledgeDocs : []);
 
   switch (toolName) {
     case 'search_products': {
-      const { query, category, maxPriceMMK } = args;
-      const lower = (query || '').toLowerCase();
-      const results = products.filter((p: any) => {
+      const { query, category, maxPriceMMK } = args || {};
+      const filtered = products.filter((p: any) => {
         if (p.isActive === false) return false;
         if (category && p.category && p.category.toLowerCase() !== category.toLowerCase()) return false;
-        if (maxPriceMMK && p.priceMMK > maxPriceMMK) return false;
-        if (!lower) return true;
-        return (
-          (p.name && p.name.toLowerCase().includes(lower)) ||
-          (p.description && p.description.toLowerCase().includes(lower)) ||
-          (p.category && p.category.toLowerCase().includes(lower)) ||
-          (Array.isArray(p.tags) && p.tags.some((t: string) => t.toLowerCase().includes(lower)))
-        );
+        if (maxPriceMMK && Number(p.priceMMK || 0) > Number(maxPriceMMK)) return false;
+        return true;
       });
+      const results = query
+        ? retrieveRelevantProducts(String(query), filtered, 8)
+        : filtered.slice(0, 8).map((p: any) => ({
+            id: p.id,
+            sku: p.sku,
+            name: p.name,
+            category: p.category,
+            priceMMK: Number(p.priceMMK || 0),
+            priceUSD: p.priceUSD ?? Math.round(Number(p.priceMMK || 0) / 2100),
+            discountPriceMMK: p.discountPriceMMK,
+            stockQuantity: Number(p.stockQuantity ?? 0),
+            description: p.description,
+            score: 1,
+          }));
       if (isMatchingStore) {
         store.logAction('AI Agent', 'search_products', `Searched catalogue for: "${query || 'all'}" -> Found ${results.length} items in ${context?.orgName || 'Store'}`);
       }
-      return { count: results.length, products: results };
+      return { count: results.length, products: results, source: 'verified_catalog' };
     }
 
     case 'get_product_details': {
@@ -403,17 +436,63 @@ export async function executeAITool(
     }
 
     case 'search_business_knowledge': {
-      const q = (args.query || '').toLowerCase();
-      const matches = knowledgeDocs.filter(
-        (k: any) =>
-          (k.title && k.title.toLowerCase().includes(q)) ||
-          (k.content && k.content.toLowerCase().includes(q)) ||
-          (k.category && k.category.toLowerCase().includes(q))
-      );
+      const q = String(args?.query || '');
+      const ranked = retrieveRelevantKnowledge(q, knowledgeDocs, 5);
       if (isMatchingStore) {
-        store.logAction('AI Agent', 'search_business_knowledge', `Searched knowledge base for "${q}" -> ${matches.length} docs`);
+        store.logAction('AI Agent', 'search_business_knowledge', `RAG search for "${q}" -> ${ranked.length} docs`);
       }
-      return { matches };
+      return {
+        count: ranked.length,
+        source: 'verified_knowledge_base',
+        matches: ranked.map((r) => ({
+          id: r.id,
+          category: r.category,
+          title: r.title,
+          content: r.content,
+          snippet: r.snippet,
+          relevanceScore: r.score,
+        })),
+      };
+    }
+
+    case 'get_order_status': {
+      const orderId = String(args?.orderId || '').trim().toLowerCase();
+      const customerPhone = String(args?.customerPhone || '').replace(/\D+/g, '');
+      const customerId = String(args?.customerId || '').trim();
+
+      let matches = orders;
+      if (orderId) {
+        matches = orders.filter((o: any) => String(o?.id || '').toLowerCase() === orderId);
+      } else if (customerId) {
+        matches = orders.filter((o: any) => String(o?.customerId || '') === customerId);
+      } else if (customerPhone) {
+        matches = orders.filter((o: any) => String(o?.customerPhone || '').replace(/\D+/g, '').includes(customerPhone));
+      } else {
+        return { found: false, orders: [], message: 'Please provide an order ID, phone number, or customer ID.' };
+      }
+
+      if (matches.length === 0) {
+        return { found: false, orders: [], source: 'verified_orders', message: 'No matching order found in this store.' };
+      }
+
+      return {
+        found: true,
+        source: 'verified_orders',
+        orders: matches.slice(0, 5).map((o: any) => ({
+          id: o.id,
+          status: o.status,
+          paymentStatus: o.paymentStatus,
+          paymentMethod: o.paymentMethod,
+          totalMMK: Number(o.totalMMK || 0),
+          deliveryAddress: o.deliveryAddress,
+          items: (o.items || []).map((it: any) => ({
+            productName: it.productName,
+            quantity: it.quantity,
+            unitPriceMMK: it.unitPriceMMK,
+          })),
+          createdAt: o.createdAt,
+        })),
+      };
     }
 
     default:
@@ -426,8 +505,19 @@ export async function runAIAgentPipeline(
   products: any[],
   currentOrg: any,
   customers?: any[],
-  knowledgeDocs?: any[]
-): Promise<{ replyText: string; executedTools?: any[]; draftOrder?: any }> {
+  knowledgeDocs?: any[],
+  orders?: any[]
+): Promise<{
+  replyText: string;
+  executedTools?: any[];
+  draftOrder?: any;
+  verifiedData?: any;
+  aiGenerated?: boolean;
+  usedFallback?: boolean;
+  modelUsed?: string;
+  groundingStatus?: 'verified' | 'unverified_claims';
+  groundingWarnings?: string[];
+}> {
   try {
     const res = await fetch('/api/ai/agent', {
       method: 'POST',
@@ -448,8 +538,11 @@ export async function runAIAgentPipeline(
           category: p.category,
           priceMMK: p.priceMMK,
           priceUSD: p.priceUSD,
+          discountPriceMMK: p.discountPriceMMK,
           stockQuantity: p.stockQuantity,
+          reservedQuantity: p.reservedQuantity,
           sku: p.sku,
+          tags: p.tags,
           description: p.description,
         })),
         customers: (customers || []).map((c: any) => ({
@@ -458,6 +551,20 @@ export async function runAIAgentPipeline(
           phone: c.phone,
           tags: c.tags,
           buyingIntentScore: c.buyingIntentScore,
+        })),
+        orders: (orders || []).map((o: any) => ({
+          id: o.id,
+          customerId: o.customerId,
+          customerPhone: o.customerPhone,
+          status: o.status,
+          paymentStatus: o.paymentStatus,
+          paymentMethod: o.paymentMethod,
+          totalMMK: o.totalMMK,
+          subtotalMMK: o.subtotalMMK,
+          deliveryFeeMMK: o.deliveryFeeMMK,
+          deliveryAddress: o.deliveryAddress,
+          items: o.items,
+          createdAt: o.createdAt,
         })),
         knowledgeDocs: knowledgeDocs || [],
       }),
@@ -469,13 +576,19 @@ export async function runAIAgentPipeline(
         replyText: data.text,
         executedTools: data.executedTools || [],
         draftOrder: data.draftOrder || null,
+        verifiedData: data.verifiedData || null,
+        aiGenerated: data.aiGenerated !== false,
+        usedFallback: Boolean(data.usedFallback),
+        modelUsed: data.modelUsed,
+        groundingStatus: data.groundingStatus || 'verified',
+        groundingWarnings: data.groundingWarnings || [],
       };
     }
   } catch (err) {
     console.error('runAIAgentPipeline error:', err);
   }
 
-  // Fallback when offline using real product data from this specific store
+  // Fallback when offline using ONLY verified product data from this specific store
   const orgTitle = currentOrg?.name || 'our store';
   const availableProds = (products || [])
     .slice(0, 3)
@@ -483,11 +596,27 @@ export async function runAIAgentPipeline(
     .join(', ');
 
   const replyText = availableProds
-    ? `Welcome to ${orgTitle}! We have in-stock items available including: ${availableProds}. Please let us know your address and preferred payment (KPay, WavePay, or Cash on Delivery) to place an order!`
-    : `Welcome to ${orgTitle}! How can we assist you with our products and services today?`;
+    ? `Welcome to ${orgTitle}! Currently listed in-store items include: ${availableProds}. Please share your delivery address and preferred payment method to order.`
+    : `Welcome to ${orgTitle}! Our live catalog is being updated. Please let us know what you're looking for and our team will confirm pricing and availability.`;
 
   return {
     replyText,
     executedTools: [],
+    aiGenerated: false,
+    usedFallback: true,
+    groundingStatus: 'verified',
+    groundingWarnings: [],
+    verifiedData: {
+      products: (products || []).slice(0, 3).map((p: any) => ({
+        id: p.id,
+        name: p.name,
+        sku: p.sku,
+        priceMMK: Number(p.priceMMK || 0),
+        stockQuantity: Number(p.stockQuantity ?? 0),
+      })),
+      orders: [],
+      knowledgeCitations: [],
+      toolCalls: [],
+    },
   };
 }
